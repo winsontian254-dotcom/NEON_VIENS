@@ -248,3 +248,12 @@ STATUS (implemented)
   DONE 8.1  README size and dev-hash notes updated.
   OPEN      1.2/1.3/3.1/3.2 condition IDs + validator, 1.4 mid-op saves,
             4.x source split, 6.x perf, 7.x automated tests.
+
+  BUILD 69  DONE 3.2  tools/validate_script.py (run by build_script.py, `--check` for CI): modes, stat keys, system kinds,
+                      empty options, SQ ids, missing endings, duplicate chapters, long and repeated lines.
+            DONE 7.1  tools/smoke.cjs: boot, every authored plan connected, every scene heading and operation routed, the six
+                      ending gates, and the whole story three ways (first / last / random choices) with levels stubbed.
+            CHECKED 1.2  NV.Cond.pick already falls back to the first branch (`best || B[0]`).
+            OPEN      1.3/3.1 condition ids, 1.4 mid-operation saves, 4.x source split (not wanted: the game stays one file),
+                      6.x perf.
+

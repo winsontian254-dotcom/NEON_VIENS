@@ -18,9 +18,12 @@ Node types emitted (compact keys to keep the payload small):
     {"t":"play","m":mode,"d":desc,"boss":name,"k":count}
     {"t":"final"}                                six-door ending selector
 
-Run:  python3 tools/build_script.py
+Run:  python3 tools/build_script.py            (compile, validate, write index.html)
+      python3 tools/build_script.py --check    (compile and validate only, write nothing; exit 1 on errors)
+      add --verbose to list every warning (tools/validate_script.py)
 """
 import json
+import sys
 import os
 import re
 
@@ -840,6 +843,12 @@ def main():
         "missions": missions,
         "chapters": chapters,
     }
+    # validate what was compiled (tools/validate_script.py); --check stops here and writes nothing, errors never reach index.html
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from validate_script import report
+    errs = report(data, "--verbose" in sys.argv)
+    if errs or "--check" in sys.argv:
+        sys.exit(1 if errs else 0)
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     with open(HTML, encoding="utf-8") as f:
         html = f.read()

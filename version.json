@@ -1,6 +1,14 @@
 {
-  "build": 68,
+  "build": 69,
   "history": [
+    {
+      "build": 69,
+      "version": "1.69",
+      "date": "2026-12-08",
+      "notes": [
+        "Training Zone: the step line is no longer hidden behind the IN SHADOW tag in smaller windows"
+      ]
+    },
     {
       "build": 68,
       "version": "1.68",
@@ -219,16 +227,6 @@
       "notes": [
         "Faces are blank again: a smooth, featureless head with no eyes, brows or face texture",
         "Hands, hair, hood and collar from the last build stay"
-      ]
-    },
-    {
-      "build": 44,
-      "version": "1.44",
-      "date": "2026-10-16",
-      "notes": [
-        "Characters rebuilt around a real human head: proper eyes with an iris and pupil, brows, lashes, lips, ears and a neck",
-        "Realistic relaxed hands that come out of the sleeves, and fitted hair, hood and braids",
-        "Pedestrians now have eyes too"
       ]
     }
   ]

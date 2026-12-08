@@ -669,6 +669,7 @@ body.touch .dse,body.mobile .dse{opacity:1;transform:none}
 #hud .lcall .lfrom{font:700 15px var(--fh);letter-spacing:.14em;color:#fff}#hud .lcall .ltag{margin-left:auto;font-style:normal;font-size:10px;color:var(--dim);letter-spacing:.14em;text-align:right}
 #hud .lcall .ltx{margin:6px 0 0;font:600 16px/1.35 var(--fh);color:#eafcff;min-height:2.7em}
 /* the Training Zone: the level banner, the warp flash and the level line over the step text */
+#hud .tut.tz{top:max(24%,196px)}   /* the IN SHADOW tag sits at about 175 px: in a window under 800 px high the step line would start behind it */
 #hud .tut small{display:block;margin-bottom:5px;font:700 12px var(--fm);letter-spacing:.2em;color:#ffd000}#hud .tut small b{color:#fff}#hud .tut.warp{border-left-color:#19f0ff}
 #hud .tzw{position:absolute;inset:0;pointer-events:none;z-index:40;background:radial-gradient(circle at 50% 50%,#fff,rgba(25,240,255,.6) 38%,rgba(255,208,0,.22) 72%,transparent);mix-blend-mode:screen;animation:tzwarp .85s ease-out forwards}
 @keyframes tzwarp{0%{opacity:0}16%{opacity:1}100%{opacity:0}}
@@ -3268,7 +3269,7 @@ NV.Account = (() => {
 
 /* Condition evaluation for conditional blocks compiled from the script */
 NV.Update = (() => {
-  const NV_BUILD = 68;
+  const NV_BUILD = 69;
   NV.BUILD = NV_BUILD;
   const URL = 'https://winsontian254-dotcom.github.io/NEON_VIENS/version.json', KEY = 'nv_seen_build';
   let info = null, shown = 0, alerted = false;
@@ -5110,7 +5111,7 @@ NV.LAYOUTS = {
       '####.e.###.....e.....###.e.###',
       '####...###........#.P###...###',
       '###.m.........Y.Y........Pm###',
-      '###.Y3......e..X..e......7Y.##',
+      '###.Y3......e..X..e......7Y###',
       '####v..##.....Y.Y.#.e.##..v###',
       '####.e.###P..........###.e.###',
       '####...###...#.e#....###...###',
