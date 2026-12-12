@@ -3269,7 +3269,7 @@ NV.Account = (() => {
 
 /* Condition evaluation for conditional blocks compiled from the script */
 NV.Update = (() => {
-  const NV_BUILD = 69;
+  const NV_BUILD = 70;
   NV.BUILD = NV_BUILD;
   const URL = 'https://winsontian254-dotcom.github.io/NEON_VIENS/version.json', KEY = 'nv_seen_build';
   let info = null, shown = 0, alerted = false;
@@ -4320,16 +4320,24 @@ NV.citySky = scene => NV.tex(scene, 512, 512, (g, w, h) => {
 }, 'citysky');
 /* one texture atlas for every holo sign (16 cells of 512x128) -> signs merge into one draw call */
 NV.SIGN_WORDS = ['HELIX', 'O₂ PLANS', 'MEMORY INSURANCE', 'TOMORROW IS TESTED', 'NEON', 'OPEN 24H', 'SUBSCRIBE TO BREATHE', 'AVALON', 'SYNTH', 'RENT A LIFE', 'NO SIGNAL', 'KEYBEARER?', '新アヴァロン', 'CLINIC', 'NOODLES', 'EXIT C'];
-NV.signAtlas = scene => {
+/* the Tideline spaces (Build 68) speak the reef's own language on their walls instead of the city's adverts (layout `pal.words`) */
+NV.SIGN_SETS = {
+  reef: ['LOW WATER', 'TIDE CLOCK', 'PUMP 3', 'DEPTH 40 M', 'SEA WALL', 'DRAIN ORDER', 'KEEP DRY', 'SALT SIGNAL', 'BREATHE OUT', 'NO SURFACE', 'FLOOD GATE', 'COLD ENGINE', 'SHELL-CODE', 'RUST HARBOR', 'MIND THE WATER', 'REEF'],
+  theta: ['STATION THETA', 'DECODING', 'INTAKE', 'COLD ENGINE', 'COOLANT', 'ANCHOR ARRAY', 'SIGNAL 7', 'NO SURFACE', 'PRESSURE', 'AIRLOCK', 'LOW WATER', 'DRAIN ORDER', 'QUIET PLEASE', 'DEPTH 40 M', 'AUTHORISED ONLY', 'THETA'],
+  nursery: ['NURSERY', 'KITCHEN', 'WARM', 'GROWTH', 'HATCH', 'FEED', 'SOUP OF THE DAY', 'MIND THE SMALL ONES', 'SAFE HARBOR', 'SHELLFISH', 'TIDE CLOCK', 'LOW WATER', 'OPEN 24H', 'BREATHE OUT', 'WASH HANDS', 'NO SURFACE'],
+  tribunal: ['TRIBUNAL', 'WITNESS', 'ORDER IN COURT', 'RUST HARBOR', 'RISE', 'THE RECORD', 'SILENCE', 'DRAIN ORDER', 'LOW WATER', 'TIDE CLOCK', 'VERDICT', 'NO SURFACE', 'EXIT C', 'HEARING', 'SWORN', 'MIND THE STEP']
+};
+NV.signAtlas = (scene, set) => {
+  const words = (set && NV.SIGN_SETS[set]) || NV.SIGN_WORDS;
   const t = NV.tex(scene, 1024, 1024, (g, w, h) => {
     g.clearRect(0, 0, w, h);
-    NV.SIGN_WORDS.forEach((word, i) => {
+    words.forEach((word, i) => {
       const cx = (i % 2) * 512, cy = Math.floor(i / 2) * 128;
       g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(cx + 8, cy + 8, 496, 112);
       g.font = 'bold ' + (word.length > 12 ? 44 : 66) + 'px Orbitron, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff';
       g.fillText(word, cx + 256, cy + 66, 470);
     });
-  }, 'signatlas');
+  }, 'signatlas' + (set || ''));
   t.hasAlpha = true; return t;
 };
 NV.signUV = i => { const c = i % 2, r = Math.floor(i / 2) % 8; return new BABYLON.Vector4(c * .5, 1 - (r + 1) / 8, c * .5 + .5, 1 - r / 8); };
@@ -5341,7 +5349,7 @@ NV.LAYOUTS = {
   ] },
   // The Tidelines (Build 68): six story spaces, four operations and the nursery barrier arena, so the new chapters do not play on a Rust Harbor street.
   // Chosen in NV.sceneInterior (story spaces) and NV.layoutFor (operations) by the TIDELINE scene headings.
-  s_seawall: { kind: 'scene', pal: { a: '#2be6c8', b: '#6aa8ff' }, rows: [
+  s_seawall: { kind: 'scene', pal: { a: '#2be6c8', b: '#6aa8ff', fog: '#052a30', water: 2, words: 'reef' }, rows: [
       '########################',
       '#gg..c.............gg..#',
       '#......................#',
@@ -5354,7 +5362,7 @@ NV.LAYOUTS = {
       '#gg.........c.......gg.#',
       '########################'
   ] },
-  s_theta: { kind: 'scene', pal: { a: '#2be6c8', b: '#e8f4ff' }, rows: [
+  s_theta: { kind: 'scene', pal: { a: '#2be6c8', b: '#e8f4ff', fog: '#04222a', water: 1, words: 'theta' }, rows: [
       '######################',
       '#KKKK..........KKKK..#',
       '#.....DD....DD.......#',
@@ -5367,7 +5375,7 @@ NV.LAYOUTS = {
       '#KKKK..........KKKK..#',
       '######################'
   ] },
-  s_gardens: { kind: 'scene', pal: { a: '#3dffa8', b: '#2be6c8' }, rows: [
+  s_gardens: { kind: 'scene', pal: { a: '#3dffa8', b: '#2be6c8', fog: '#04281f', water: 2, words: 'reef' }, rows: [
       '##########################',
       '#N.N....Y.......N..N..N..#',
       '#..................c.....#',
@@ -5381,7 +5389,7 @@ NV.LAYOUTS = {
       '#c...........N...........#',
       '##########################'
   ] },
-  s_caves: { kind: 'scene', pal: { a: '#2be6c8', b: '#6aa8ff' }, rows: [
+  s_caves: { kind: 'scene', pal: { a: '#2be6c8', b: '#6aa8ff', fog: '#031420', water: 2, words: 'reef' }, rows: [
       '##########################',
       '####....######.....#######',
       '###......####.......######',
@@ -5396,7 +5404,7 @@ NV.LAYOUTS = {
       '######....########..######',
       '##########################'
   ] },
-  s_nursery: { kind: 'scene', pal: { a: '#ffb27a', b: '#3dffa8' }, rows: [
+  s_nursery: { kind: 'scene', pal: { a: '#ffb27a', b: '#3dffa8', words: 'nursery' }, rows: [
       '######################',
       '#oooo.oooo......YY...#',
       '#....................#',
@@ -5409,7 +5417,7 @@ NV.LAYOUTS = {
       '#YY.........2....YY..#',
       '######################'
   ] },
-  s_tribunal: { kind: 'scene', pal: { a: '#b7a6ff', b: '#e8f4ff' }, rows: [
+  s_tribunal: { kind: 'scene', pal: { a: '#b7a6ff', b: '#e8f4ff', words: 'tribunal' }, rows: [
       '########################',
       '#......CCCCCCCCCC......#',
       '#......................#',
@@ -5423,7 +5431,7 @@ NV.LAYOUTS = {
       '#..c................c..#',
       '########################'
   ] },
-  tl_shaft: { kind: 'mission', pal: { a: '#2be6c8', b: '#6aa8ff' }, rows: [
+  tl_shaft: { kind: 'mission', pal: { a: '#2be6c8', b: '#6aa8ff', fog: '#052a30', water: 2, words: 'reef' }, rows: [
       '##########################',
       '#.....gg.........gg..m.###',
       '#.S.........e.c........###',
@@ -5451,7 +5459,7 @@ NV.LAYOUTS = {
       '###..........e.....e.c...#',
       '##########################'
   ] },
-  tl_gardens: { kind: 'mission', pal: { a: '#3dffa8', b: '#2be6c8' }, rows: [
+  tl_gardens: { kind: 'mission', pal: { a: '#3dffa8', b: '#2be6c8', fog: '#04281f', water: 2, words: 'reef' }, rows: [
       '##############################',
       '#............................#',
       '#.S.....NN.e.NN...NN...NN....#',
@@ -5475,7 +5483,7 @@ NV.LAYOUTS = {
       '#.......e..........P....c....#',
       '##############################'
   ] },
-  tl_grid: { kind: 'mission', pal: { a: '#19c8ff', b: '#2be6c8' }, rows: [
+  tl_grid: { kind: 'mission', pal: { a: '#19c8ff', b: '#2be6c8', fog: '#04222a', water: 1, words: 'theta' }, rows: [
       '############################',
       '############################',
       '#.S...e...1................#',
@@ -5501,7 +5509,7 @@ NV.LAYOUTS = {
       '#...........e.....4.e....X.#',
       '############################'
   ] },
-  tl_shelf: { kind: 'mission', pal: { a: '#2be6c8', b: '#6aa8ff' }, rows: [
+  tl_shelf: { kind: 'mission', pal: { a: '#2be6c8', b: '#6aa8ff', fog: '#052a30', water: 2, words: 'reef' }, rows: [
       '######################################',
       '########.......###############......##',
       '########....P..###############..P...##',
@@ -5520,7 +5528,7 @@ NV.LAYOUTS = {
       '########################...P...#######',
       '######################################'
   ] },
-  arena_barrier: { kind: 'arena', pal: { a: '#2be6c8', b: '#6aa8ff' }, rows: [
+  arena_barrier: { kind: 'arena', pal: { a: '#2be6c8', b: '#6aa8ff', fog: '#052a30', water: 2, words: 'reef' }, rows: [
       '#################',
       '########.########',
       '##.............##',
@@ -6352,6 +6360,7 @@ NV.Level = (() => {
     const cyber = th === 'cyber', outdoor = !L.map.indoor && (!!L.map.roof || !L.map.void && (th === 'city' || th === 'water' || th === 'space' || !!L.map.city));
     scene.clearColor = BABYLON.Color4.FromColor3(C3(pal.fog).scale(.6), 1);
     scene.fogMode = BABYLON.Scene.FOGMODE_EXP2; scene.fogColor = C3(pal.fog); scene.fogDensity = cyber ? .012 : outdoor ? .014 : .03;
+    if (pal.water > 1 && !outdoor && !cyber) scene.fogDensity = .035;   // the deep Tideline spaces: a teal haze a little thicker than a dry interior (the dry ones keep .03 and only change colour)
     const cam = new BABYLON.UniversalCamera('fp', V3(0, EYE, 0), scene); cam.minZ = .05; cam.maxZ = q.draw;
     if (L.map.city) { cam.maxZ = Math.max(q.draw, 1500); scene.fogDensity = .0035; }
     if (L.map.roof) { cam.maxZ = 3200; scene.fogDensity = .0009; }
@@ -6437,7 +6446,7 @@ NV.Level = (() => {
     const r = U.rng(L.seed + 5);
     // holo signs on walls (shared atlas, one draw call)
     if (q.signs && faces.length && !L.map.apt) {
-      const atlas = NV.signAtlas(scene), planes = [];
+      const atlas = NV.signAtlas(scene, pal.words), planes = [];
       for (let i = 0; i < (free ? 60 : 12); i++) {
         const f = free ? faces[i * 7 % faces.length] : faces[Math.floor(r() * faces.length)]; const uv = NV.signUV(Math.floor(r() * 16));
         const p = BABYLON.MeshBuilder.CreatePlane('ws', { width: 3.2, height: .8, frontUVs: uv, backUVs: uv, sideOrientation: BABYLON.Mesh.DOUBLESIDE }, scene);
@@ -6491,6 +6500,16 @@ NV.Level = (() => {
         rain.color1 = new BABYLON.Color4(.7, .85, 1, .35); rain.color2 = new BABYLON.Color4(1, .6, 1, .25); rain.colorDead = new BABYLON.Color4(0, 0, 0, 0);
         rain.blendMode = BABYLON.ParticleSystem.BLENDMODE_ADD; rain.billboardMode = BABYLON.ParticleSystem.BILLBOARDMODE_STRETCHED; rain.start(); L.rain = rain;
       }
+    }
+    // the deep Tideline spaces: bubbles drift up around you (they follow the player, see the L.bubbles line in update)
+    if (pal.water > 1 && !outdoor && !cyber && q.lrain > 0) {
+      const nb = Math.max(60, Math.round(q.lrain / 5)), bub = new BABYLON.ParticleSystem('bubbles', nb, scene);
+      bub.particleTexture = NV.tex(scene, 32, 32, (c, w, h) => { const gr = c.createRadialGradient(16, 16, 3, 16, 16, 15); gr.addColorStop(0, 'rgba(180,255,245,.05)'); gr.addColorStop(.78, 'rgba(180,255,245,.22)'); gr.addColorStop(.92, 'rgba(235,255,252,.95)'); gr.addColorStop(1, 'rgba(235,255,252,0)'); c.fillStyle = gr; c.fillRect(0, 0, w, h); }, 'bubt');
+      bub.emitter = V3(0, 0, 0); bub.createBoxEmitter(V3(.05, 1, .05), V3(-.05, 1, -.05), V3(-13, .1, -13), V3(13, 1.5, 13));
+      bub.minEmitPower = .35; bub.maxEmitPower = .9; bub.minSize = .035; bub.maxSize = .15; bub.minLifeTime = 4; bub.maxLifeTime = 7.5; bub.emitRate = nb / 6;
+      bub.gravity = V3(0, .05, 0); bub.minAngularSpeed = -.6; bub.maxAngularSpeed = .6;
+      bub.color1 = new BABYLON.Color4(.7, 1, .96, .5); bub.color2 = new BABYLON.Color4(.5, .85, 1, .35); bub.colorDead = new BABYLON.Color4(0, 0, 0, 0);
+      bub.blendMode = BABYLON.ParticleSystem.BLENDMODE_ADD; bub.preWarmCycles = 60; bub.preWarmStepOffset = 5; bub.start(); L.bubbles = bub;
     }
     // crates / cover (merged into one mesh)
     const crateMat = mat(scene, 'crate', '#221c33'); crateMat.emissiveTexture = NV.tex(scene, 64, 64, (c, w, h) => { c.fillStyle = '#000'; c.fillRect(0, 0, w, h); c.strokeStyle = pal.a; c.lineWidth = 2; c.strokeRect(2, 2, w - 4, h - 4); c.fillStyle = pal.b; c.fillRect(8, h - 14, 20, 4); c.fillStyle = 'rgba(255,255,255,.25)'; c.fillRect(w - 18, 8, 10, 3); }, 'cratetex');
@@ -8936,6 +8955,7 @@ NV.Level = (() => {
     L.plight.position.set(p.x, eyeH + .4, p.z);
     if (L.sun) L.sun.position.set(p.x + 17, 50, p.z + 12);
     if (L.rain) L.rain.emitter = V3(p.x, py, p.z);
+    if (L.bubbles) L.bubbles.emitter.set(p.x, 0, p.z);
     L.cam.fov = U.lerp(L.cam.fov, set.fov * Math.PI / 180 * .75 * (sprint ? 1.08 : 1) * (p.dash > 0 ? 1.15 : 1) * U.lerp(1, adsF, ae) * (1 - (L.fovK = Math.max(0, (L.fovK || 0) - dt * .4))), dt * (ads.k > 0 ? 18 : 8));
     adsView(ae, optic, om);
     if (L.drive) driveCamera(dt);

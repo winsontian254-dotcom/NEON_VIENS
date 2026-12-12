@@ -1,6 +1,14 @@
 {
-  "build": 69,
+  "build": 70,
   "history": [
+    {
+      "build": 70,
+      "version": "1.70",
+      "date": "2026-12-12",
+      "notes": [
+        "The Tideline spaces now feel underwater: teal and green haze, bubbles drifting up around you, and wall signs in the reef's own words (LOW WATER, TIDE CLOCK, DRAIN ORDER) instead of the city's adverts"
+      ]
+    },
     {
       "build": 69,
       "version": "1.69",
@@ -218,15 +226,6 @@
       "notes": [
         "Clothes: slimmer sleeves, a proper trouser fork, lighter trousers and boots, softer folds",
         "Hands: warmer skin, knuckles and nails"
-      ]
-    },
-    {
-      "build": 45,
-      "version": "1.45",
-      "date": "2026-10-17",
-      "notes": [
-        "Faces are blank again: a smooth, featureless head with no eyes, brows or face texture",
-        "Hands, hair, hood and collar from the last build stay"
       ]
     }
   ]
