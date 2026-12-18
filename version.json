@@ -1,6 +1,16 @@
 {
-  "build": 70,
+  "build": 71,
   "history": [
+    {
+      "build": 71,
+      "version": "1.71",
+      "date": "2026-12-18",
+      "notes": [
+        "Fixed the graphics driver resetting by itself: the game no longer opens a new graphics context every second, which made the browser throw the 3D view away (the GRAPHICS · RESET message).",
+        "If the graphics still reset twice within five minutes, automatic quality now drops one tier by itself.",
+        "Less graphics memory: character jackets use half-size textures in the world (the creator keeps the full ones)."
+      ]
+    },
     {
       "build": 70,
       "version": "1.70",
@@ -217,15 +227,6 @@
       "date": "2026-10-17",
       "notes": [
         "Dialogue choices restyled: red skill tag, key chip, yellow selected bar and cyan options"
-      ]
-    },
-    {
-      "build": 46,
-      "version": "1.46",
-      "date": "2026-10-17",
-      "notes": [
-        "Clothes: slimmer sleeves, a proper trouser fork, lighter trousers and boots, softer folds",
-        "Hands: warmer skin, knuckles and nails"
       ]
     }
   ]

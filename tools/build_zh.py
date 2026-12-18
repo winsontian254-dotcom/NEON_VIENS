@@ -48,6 +48,11 @@ PATTERNS = [
     (r'^Out cold for (\d+) s\.$', '', r'昏迷 $1 秒。'),
     (r'^Cameras are down for (\d+) s, and the guards can barely see\.$', '', r'摄像头关闭 $1 秒，守卫几乎什么也看不见。'), (r'^Needs (\d+) energy\.$', '', r'需要 $1 点能量。'), (r'^Every guard is marked for (\d+) s\.$', '', r'每名守卫被标记 $1 秒。'), (r'^Devices, caches and lamps are marked through the walls for (\d+) s\.$', '', r'设备、储物箱和灯具会被隔墙标记 $1 秒。'), (r'^(\d+) stunned for 6 s\.$', '', r'$1 人眩晕 6 秒。'), (r'^\+(\d+) XP$', '', r'+$1 经验'), (r'^\+(\d+) Military$', '', r'+$1 军用部件'),
 ]
+# the automatic quality step-down toasts name the preset they drop to (NV.Quality.NAMES)
+for _en, _zh in (('Ultra', '极致'), ('Very High', '很高'), ('High', '高'), ('Medium High', '中高'), ('Medium', '中'), ('Medium Low', '中低'), ('Low', '低'),
+                 ('Very Low', '很低'), ('Potato', '土豆'), ('How the hell is your PC running WebGPU', '你的电脑到底是怎么跑起 WebGPU 的')):
+    PATTERNS.append((r'^Lowered to ' + _en + r' for a steadier frame rate\.$', '', '已降为“' + _zh + '”画质，让帧率更稳定。'))
+    PATTERNS.append((r'^Lowered to ' + _en + r' after the graphics driver reset twice\.$', '', '显卡驱动连续重置两次，已降为“' + _zh + '”画质。'))
 
 
 def load_data():
