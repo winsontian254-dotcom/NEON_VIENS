@@ -1,0 +1,25 @@
+# BENCHMARK
+
+## What it measures
+
+Benchmark, on the title menu, runs a scripted test that shows how well your device plays the game. It is not a mission and has nothing to win. A camera flies a fixed route and the game counts every frame it draws. The run has three parts, each preceded by three seconds of warm-up that are not counted and then 24 seconds that are: a flight over the night city at ten in the evening under a clear sky, a flight along a second route through a storm with rain, wet streets and lightning, and a fight in the pillar arena where about a dozen alerted enemies shoot at you, you fire back and explosions go off. The whole run takes about two minutes, plus a short load before each level.
+
+## Before you start
+
+The intro shows the graphics preset the run will use. Pressing the preset button cycles through all of them, so you can test any preset without opening Settings, and the line below shows your last result. Close other programs first and keep the tab in front: a tab in the background draws fewer frames and the result says so. Esc cancels the run on a computer; on a phone, swipe in from the top-left corner or press Back. Nothing is saved: your campaign is never touched, the run uses a temporary character, and your graphics preset and the day and night setting come back afterwards even if the page closes in the middle.
+
+## The results
+
+Each part reports its average frames per second, its 1% low (the average of the slowest one frame in a hundred, which is what a stutter feels like), the median frame time and the 99th-percentile frame time in milliseconds, the draw calls per frame and the triangles on screen. The score is one hundred times the average of the three parts' marks, where a part's mark is seventy percent of its average plus thirty percent of its 1% low. A steady 60 fps scores about 6000 and a steady 120 fps about 12000. Scores are only comparable on the same preset and the same screen size, and the line under the score names both.
+
+## The verdict
+
+The weakest part decides, because a machine that copes with the street and fails in the fight is a bad match for the game. At 100 fps average and 60 fps 1% low or better in every part, there is plenty of headroom and you can raise the preset. At 55 and 40 the preset suits your machine. At 40 average it is playable with dips and a lower preset will feel steadier. Below 40 it is too heavy: choose a lower preset. The suggested preset is the one the verdict points at, and Use suggested preset applies it at once to the whole game.
+
+## Frames held at the refresh rate
+
+Most screens draw at most 60, 75, 120, 144 or 240 frames a second. When nearly every frame of a part lands on one of those rates, the machine has the speed to spare and the screen is the limit, so the report says the frames were held at that rate and that the machine may be faster than shown. The score then reads low for a fast machine; pick the highest preset and judge by the 1% low.
+
+## Sharing a result
+
+Copy results (Share results in the Android app) puts the whole result as plain text in English on the clipboard or in the share sheet: the build, the renderer, the screen size, the preset, the graphics card, each part with its figures, and the verdict. It is meant for pasting into a bug report. Nothing is sent anywhere on its own.

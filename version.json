@@ -1,6 +1,15 @@
 {
-  "build": 71,
+  "build": 72,
   "history": [
+    {
+      "build": 72,
+      "version": "1.72",
+      "date": "2026-12-20",
+      "notes": [
+        "New Benchmark mode on the title menu: a two-minute scripted test (night city, storm, arena fight) that reports your frame rate and suggests a graphics preset",
+        "Result screen with score, 1% lows, draw calls and a copy / share button"
+      ]
+    },
     {
       "build": 71,
       "version": "1.71",
@@ -219,14 +228,6 @@
         "Sound overhaul: every sound is new, with gunfire, footsteps and explosions placed in the world (distance, muffling behind walls, left/right)",
         "New ambience for the city, rooftops, apartment and every interior; heartbeat at low health, alarm siren, win and fail stingers",
         "Richer music with a kick-pumped pad and a lead melody; new engine and tyre sounds"
-      ]
-    },
-    {
-      "build": 47,
-      "version": "1.47",
-      "date": "2026-10-17",
-      "notes": [
-        "Dialogue choices restyled: red skill tag, key chip, yellow selected bar and cyan options"
       ]
     }
   ]

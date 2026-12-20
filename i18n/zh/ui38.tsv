@@ -1,0 +1,38 @@
+Benchmark	性能测试
+Measure your frame rate · night city, storm, arena fight	测量帧率 · 夜晚城市、暴风雨、竞技场战斗
+BENCHMARK	性能测试
+A scripted run that measures how well your device plays Neon Veins: a flight over the night city, a flight through a storm, and an arena fight against a crowd of enemies. It takes about two minutes. Your save is never touched.	一段自动演示，用来测量你的设备运行《霓虹血脉》的表现：飞越夜晚的城市、穿过暴风雨，再在竞技场里对付一群敌人。大约需要两分钟，不会动到你的存档。
+Close other programs first, keep this tab in front, and press Esc to cancel.	请先关闭其他程序，让这个标签页保持在最前面，按 Esc 可取消。
+Start benchmark	开始测试
+Graphics preset	画质预设
+CURRENT	当前
+LAST RESULT	上次成绩
+ESC TO CANCEL	按 Esc 取消
+SWIPE IN FROM TOP-LEFT TO CANCEL	从左上角向内滑动可取消
+Close other programs first, keep this tab in front, and swipe in from the top-left corner or press Back to cancel.	请先关闭其他程序，让这个标签页保持在最前面，从左上角向内滑动或按返回键可取消。
+WARMING UP	预热中
+MEASURING	测量中
+NIGHT CITY	夜晚城市
+ARENA FIGHT	竞技场战斗
+The run was cancelled.	测试已取消。
+The run was cancelled before it finished.	测试在完成前被取消了。
+BENCHMARK RESULT	测试结果
+SEGMENT	分段
+AVG FPS	平均帧率
+1% LOW	1% 低帧
+FRAME MS	帧时间(毫秒)
+99TH MS	第 99 百分位(毫秒)
+DRAW CALLS	绘制调用
+TRIANGLES	三角形
+Plenty of headroom. You can raise the graphics preset.	性能绰绰有余，可以调高画质预设。
+Smooth. This preset suits your machine.	运行流畅，这个画质预设很适合你的设备。
+Playable, with dips. A lower preset will feel steadier.	可以玩，但会掉帧。调低画质预设会更稳定。
+Too heavy for this preset. Choose a lower one.	这个画质预设太吃力了，请选低一档。
+SUGGESTED PRESET	建议画质
+Frames were held at	帧率被限制在
+fps, the refresh rate of the screen, so the machine may be faster than shown.	fps，也就是屏幕的刷新率，所以这台设备实际上可能比显示的更快。
+The tab lost focus during the run, so these numbers are unreliable.	测试期间标签页失去了焦点，所以这些数字不可靠。
+Share results	分享结果
+Copy results	复制结果
+Use suggested preset	使用建议画质
+Run again	再测一次
