@@ -1,0 +1,9 @@
+# The build writes outside the repo; this is for accidents
+*.apk
+*.p12
+*.jks
+*.keystore
+*.idsig
+__pycache__/
+build/
+local.properties

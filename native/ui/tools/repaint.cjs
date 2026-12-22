@@ -1,0 +1,11 @@
+// Is repainting only the damaged parts right? Runs a live screen, then compares the picture built up frame by frame with one painted from scratch.
+const L = require('./live.cjs'), SC = require('./screens.cjs'), fs = require('fs'), path = require('path'), H = require('./node-host.cjs');
+(async () => {
+  for (const n of (process.argv[2] || 'title,settings,dialogue,hud,term,order,market').split(',')) {
+    const s = SC.screens[n], sn = process.argv[3] || 'phone', g = await L.start(s.hash, SC.sizes[sn], {}); await g.pump(30000, () => window.NV && NV.UI && !document.getElementById('loading')); if (s.wait) await g.pump(60000, s.wait); for (const f of [].concat(s.run || [])) { g.eval(f); await g.pump(700); }
+    await g.pump(2500); const W = g.canvas.width, Hh = g.canvas.height, k = g.canvas.getContext('2d'); let worst = 0, sum = 0, box = null; const N = 6;
+    for (let r = 0; r < N; r++) { for (let i = 0; i < 12; i++) { if (n === 'hud') g.eval(() => { const L = NV.Level.debug(); L.p.yaw += .03; L.p.hp = 60 + 30 * Math.sin(L.time * 3); }); g.frame(); await new Promise(z => setTimeout(z, 10)); }
+      g.UI.clock = () => g.UI.document._now * 1000; const raf = g.UI.stats; void raf; const a = k.getImageData(0, 0, W, Hh).data; g.UI.damageAll(); g.UI.frame(undefined, k); const b = k.getImageData(0, 0, W, Hh).data; g.UI.clock = null; let c = 0; const q = [W, Hh, 0, 0]; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) + Math.abs(a[i + 3] - b[i + 3]) > 24) { c++; const x = (i / 4) % W, y = (i / 4 / W) | 0; q[0] = Math.min(q[0], x); q[1] = Math.min(q[1], y); q[2] = Math.max(q[2], x); q[3] = Math.max(q[3], y); } sum += c; if (c > worst) { worst = c; box = q; if (process.env.DUMP) { const o = H.canvas.createCanvas(W, Hh * 2), z = o.getContext('2d'), id = z.createImageData(W, Hh); id.data.set(a); z.putImageData(id, 0, 0); id.data.set(b); z.putImageData(id, 0, Hh); fs.writeFileSync(path.join(process.env.DUMP, 'repaint-' + n + '.png'), o.toBuffer('image/png')); } } }
+    console.log(n.padEnd(10), 'stale pixels: worst', worst, 'mean', (sum / N).toFixed(0), worst ? 'in ' + box : '', 'errors', g.errs.length, g.errs[0] || '');
+  } process.exit(0);
+})();

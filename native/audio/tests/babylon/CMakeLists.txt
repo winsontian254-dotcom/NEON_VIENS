@@ -1,0 +1,16 @@
+# Runs the game's audio code on Babylon Native's JavaScript host (no graphics): the real Node-API layer, the real
+# timers, the WebAudio polyfill. JSRUNTIMEHOST_DIR = <babylonnative>/Dependencies/JsRuntimeHost
+cmake_minimum_required(VERSION 3.21)
+project(NeonAudioBabylonTest LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+foreach(P XMLHTTPREQUEST FETCH URL ABORTCONTROLLER WEBSOCKET BLOB FILE TEXTDECODER TEXTENCODER)
+    set(JSRUNTIMEHOST_POLYFILL_${P} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(JSRUNTIMEHOST_PLUGIN_DYNAMICSCRIPTLOADER OFF CACHE BOOL "" FORCE)
+set(JSRUNTIMEHOST_CORE_SCRIPTLOADER OFF CACHE BOOL "" FORCE)
+set(JSRUNTIMEHOST_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory("${JSRUNTIMEHOST_DIR}" JsRuntimeHost)
+add_subdirectory("../.." WebAudio)
+add_executable(audio_host host.cpp)
+target_link_libraries(audio_host PRIVATE AppRuntime Console Performance Scheduling WebAudio)

@@ -1,0 +1,7 @@
+// Cost of one HUD frame while the game runs (Node / V8, software canvas): node perf.cjs [phone|desk] [frames]
+const L = require('./live.cjs'), SC = require('./screens.cjs'); const pct = (a, p) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * p))];
+(async () => {
+  const sn = process.argv[2] || 'phone', N = +(process.argv[3] || 400), s = SC.screens.hud, g = await L.start(s.hash, SC.sizes[sn], {}); await g.pump(30000, () => window.NV && NV.UI && !document.getElementById('loading')); await g.pump(60000, s.wait); await g.pump(6000);
+  g.eval(() => { window.__drive = () => { const L = NV.Level.debug(); L.p.yaw += .02; L.p.hp = 60 + 30 * Math.sin(L.time * 3); }; }); g.times.length = 0; { const C = require('./node-host.cjs').calls; for (const k in C) delete C[k]; } for (let i = 0; i < N; i++) { g.eval(() => __drive()); g.frame(); await new Promise(r => setTimeout(r, 16)); }
+  const T = g.times, names = ['game code', 'ui: callbacks+animations', 'ui: style+layout', 'ui: paint', 'pixels', 'paint ops', 'styles computed', 'boxes laid out']; names.forEach((n, i) => { const a = T.map(t => t[i]); console.log(n.padEnd(26), 'median', pct(a, .5).toFixed(2), ' p95', pct(a, .95).toFixed(2), ' max', Math.max(...a).toFixed(2)); }); const C = require('./node-host.cjs').calls; if (process.env.NULLCANVAS) console.log('canvas calls per frame', Object.entries(C).map(([k, v]) => k + ' ' + (v / N).toFixed(0)).join(', ')); console.log('errors', g.errs.slice(0, 2)); process.exit(0);
+})();

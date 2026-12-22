@@ -1,0 +1,61 @@
+diff -ru a/Polyfills/Canvas/CMakeLists.txt b/Polyfills/Canvas/CMakeLists.txt
+--- a/Polyfills/Canvas/CMakeLists.txt	2026-12-22 04:51:05.407130633 +0000
++++ b/Polyfills/Canvas/CMakeLists.txt	2026-12-22 04:51:05.450995131 +0000
+@@ -27,6 +27,8 @@
+     "Source/Font.cpp"
+     "Source/Font.h"
+     "Source/StbTrueType.cpp"
++    "Source/UiPlay.cpp"
++    "Source/UiPlay.h"
+     "Source/nanosvg.h"
+     "Source/nanosvgrast.h"
+     "Source/nanovg/nanovg.cpp"
+diff -ru a/Polyfills/Canvas/Source/Canvas.cpp b/Polyfills/Canvas/Source/Canvas.cpp
+--- a/Polyfills/Canvas/Source/Canvas.cpp	2026-12-22 04:51:05.407300486 +0000
++++ b/Polyfills/Canvas/Source/Canvas.cpp	2026-12-22 04:51:05.451201436 +0000
+@@ -1,4 +1,5 @@
+ #include "Canvas.h"
++#include "UiPlay.h"
+ #include "CanvasEncoding.h"
+ #include "CanvasConstants.h"
+ #include "Image.h"
+@@ -74,6 +75,7 @@
+                 StaticMethod("parseColor", &NativeCanvas::ParseColor)});
+ 
+         JsRuntime::NativeObject::GetFromJavaScript(env).Set(JS_CONSTRUCTOR_NAME, func);
++        InitializeUiPlay(env);
+     }
+ 
+     NativeCanvas* NativeCanvas::TryUnwrap(Napi::Env env, const Napi::Value& value)
+diff -ru a/Polyfills/Canvas/Source/Context.cpp b/Polyfills/Canvas/Source/Context.cpp
+--- a/Polyfills/Canvas/Source/Context.cpp	2026-12-22 04:51:05.407420438 +0000
++++ b/Polyfills/Canvas/Source/Context.cpp	2026-12-22 04:51:05.451926171 +0000
+@@ -36,6 +36,7 @@
+ #include "Canvas.h"
+ #include "CanvasConstants.h"
+ #include "Context.h"
++#include "UiPlay.h"
+ #include "MeasureText.h"
+ #include "Image.h"
+ #include "ImageData.h"
+@@ -245,6 +246,7 @@
+             {
+                 nvgDeleteImage(*m_nvg, image.second.index);
+             }
++            ForgetUiPlay(*m_nvg);
+             nvgDelete(*m_nvg);
+             m_nvg = nullptr;
+         }
+diff -ru a/Polyfills/Canvas/Source/nanovg/nanovg.cpp b/Polyfills/Canvas/Source/nanovg/nanovg.cpp
+--- a/Polyfills/Canvas/Source/nanovg/nanovg.cpp	2026-12-22 04:51:05.409058127 +0000
++++ b/Polyfills/Canvas/Source/nanovg/nanovg.cpp	2026-12-22 04:51:05.452381693 +0000
+@@ -2720,7 +2720,8 @@
+ 	if (state->fontId == FONS_INVALID) return x;
+ 
+ 	fonsSetSize(ctx->fs, sdfFontSize);
+-	fonsSetSpacing(ctx->fs, state->letterSpacing*scale);
++	// The iterator walks in atlas units (sdfFontSize), which vtxscale turns into user units.
++	fonsSetSpacing(ctx->fs, state->letterSpacing/vtxscale);
+ 	fonsSetBlur(ctx->fs, state->fontBlur*scale);
+ 	fonsSetAlign(ctx->fs, state->textAlign);
+ 	fonsSetFont(ctx->fs, state->fontId);

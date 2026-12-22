@@ -1,0 +1,1813 @@
+diff --git a/Apps/Playground/X11/App.cpp b/Apps/Playground/X11/App.cpp
+index fb856c8..89293af 100644
+--- a/Apps/Playground/X11/App.cpp
++++ b/Apps/Playground/X11/App.cpp
+@@ -6,6 +6,7 @@
+ #include <unistd.h> // syscall
+ #undef None
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <iostream>
+ #include <optional>
+@@ -49,7 +50,11 @@ namespace
+         g_runtime.emplace(std::move(runtimeOptions));
+         Playground::Initialize(options);
+         Playground::QueueOptions(*g_runtime, options);
+-        Playground::LoadBootstrapScripts(*g_runtime);
++        // PLAYGROUND_NO_BOOTSTRAP=1: the scripts on the command line bring their own Babylon.js.
++        if (std::getenv("PLAYGROUND_NO_BOOTSTRAP") == nullptr)
++        {
++            Playground::LoadBootstrapScripts(*g_runtime);
++        }
+ 
+         if (options.Scripts.empty())
+         {
+@@ -67,7 +72,10 @@ namespace
+                 g_runtime->LoadScript(script);
+             }
+ 
+-            g_runtime->LoadScript("app:///Scripts/playground_runner.js");
++            if (std::getenv("PLAYGROUND_NO_BOOTSTRAP") == nullptr)
++            {
++                g_runtime->LoadScript("app:///Scripts/playground_runner.js");
++            }
+         }
+ 
+         // First View attach triggers Device construction, plugin init, and
+@@ -116,8 +124,13 @@ int main(int _argc, const char* const* _argv)
+     int32_t depth  = DefaultDepth(display, screen);
+     Visual* visual = DefaultVisual(display, screen);
+     Window root   = RootWindow(display, screen);
+-    const int width = 600;
+-    const int height = 400;
++    int width = 600;
++    int height = 400;
++    // PLAYGROUND_SIZE=1280x720 picks another window size.
++    if (const char* size = std::getenv("PLAYGROUND_SIZE"))
++    {
++        std::sscanf(size, "%dx%d", &width, &height);
++    }
+ 
+     XSetWindowAttributes windowAttrs;
+     windowAttrs.background_pixel = 0;
+diff --git a/Core/Graphics/Source/DeviceImpl.cpp b/Core/Graphics/Source/DeviceImpl.cpp
+index 06db154..6f435f0 100644
+--- a/Core/Graphics/Source/DeviceImpl.cpp
++++ b/Core/Graphics/Source/DeviceImpl.cpp
+@@ -1140,6 +1140,32 @@ namespace Babylon::Graphics
+     {
+         arcana::trace_region frameRegion{"DeviceImpl::Frame"};
+ 
++        // A resize or a new hardware scaling level takes effect here. UpdateBgfxState discards the recorded frame, and with
++        // it everything drawn off screen since the last one: a canvas texture painted in the same JavaScript task stayed
++        // black for good. Run the recorded commands first, without presenting them (they were laid out for the other size).
++        bool resizing{};
++        bool replacingWindow{};
++        {
++            std::scoped_lock lock{m_state.Mutex};
++            resizing = m_state.Bgfx.Dirty;
++            replacingWindow = !m_state.RetiredWindows.empty();
++        }
++        if (resizing && !m_bgfxCallback.IsDeviceLost())
++        {
++            ReleaseFrameVertexLayouts();
++            const uint32_t flushedFrame{bgfx::frame(BGFX_FRAME_FLUSH)};
++            m_lastSubmittedFrameNumber.store(flushedFrame);
++            CompleteReadTextureRequests(flushedFrame);
++            if (!replacingWindow)
++            {
++                // Presenting now would show an empty back buffer: keep the previous picture for this one frame.
++                UpdateBgfxState();
++                m_nextViewId.store(0);
++                m_viewIdGeneration.fetch_add(1);
++                return;
++            }
++        }
++
+         // Update bgfx state if necessary.
+         UpdateBgfxState();
+ 
+diff --git a/Polyfills/Canvas/Source/Canvas.cpp b/Polyfills/Canvas/Source/Canvas.cpp
+index d6898b2..8e8d96f 100644
+--- a/Polyfills/Canvas/Source/Canvas.cpp
++++ b/Polyfills/Canvas/Source/Canvas.cpp
+@@ -153,6 +153,12 @@ namespace Babylon::Polyfills::Internal
+ 
+     Napi::Value NativeCanvas::GetContext(const Napi::CallbackInfo& info)
+     {
++        // As in a browser, an unknown context type gives null: a WebGL probe must not get a 2D context back.
++        if (info.Length() > 0 && info[0].IsString() && info[0].As<Napi::String>().Utf8Value() != "2d")
++        {
++            return info.Env().Null();
++        }
++
+         auto thisObj = info.This().ToObject();
+         const auto contextPropertyName = Napi::Value::From(Env(), "_context");
+ 
+@@ -221,7 +227,8 @@ namespace Babylon::Polyfills::Internal
+             std::memset(mem->data, 0, mem->size);
+ 
+             std::array<bgfx::TextureHandle, FRAME_BUFFER_TEXTURE_COUNT> textures{
+-                bgfx::createTexture2D(m_width, m_height, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT, mem),
++                // Clamped: drawImage(canvas) samples it, and must not blend in the opposite edge.
++                bgfx::createTexture2D(m_width, m_height, false, 1, bgfx::TextureFormat::RGBA8, BGFX_TEXTURE_RT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP, mem),
+                 bgfx::createTexture2D(m_width, m_height, false, 1, bgfx::TextureFormat::D24S8, BGFX_TEXTURE_RT)};
+ 
+             // Only request mip generation for formats that support it; depth never does.
+diff --git a/Polyfills/Canvas/Source/Colors.h b/Polyfills/Canvas/Source/Colors.h
+index e269cdb..1a812aa 100644
+--- a/Polyfills/Canvas/Source/Colors.h
++++ b/Polyfills/Canvas/Source/Colors.h
+@@ -2,6 +2,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdlib>
++#include <cstring>
+ #include <limits>
+ #include <regex>
+ #include <string>
+@@ -26,8 +27,102 @@ namespace Babylon::Polyfills::Internal
+         constexpr float PERCENT_SCALE = 100.f;
+         constexpr float DEGREES_PER_TURN = 360.f;
+     }
++    // "rgb(r,g,b)" / "rgba(r,g,b,a)" with plain numbers: the form canvas code builds in inner loops, where a
++    // std::regex match per assignment is most of the cost. Anything else takes the full parser below.
++    static bool FastRgbColor(const std::string& text, NVGcolor& color)
++    {
++        const char* at = text.c_str();
++        if (std::strncmp(at, "rgb", 3) != 0)
++        {
++            return false;
++        }
++        at += 3;
++        if (*at == 'a')
++        {
++            ++at;
++        }
++        if (*at++ != '(')
++        {
++            return false;
++        }
++        float values[4]{0.f, 0.f, 0.f, 1.f};
++        int count{};
++        for (;;)
++        {
++            while (*at == ' ')
++            {
++                ++at;
++            }
++            const bool negative = *at == '-';
++            if (negative)
++            {
++                ++at;
++            }
++            double value{};
++            bool digits{};
++            for (; *at >= '0' && *at <= '9'; ++at)
++            {
++                value = value * 10.0 + (*at - '0');
++                digits = true;
++            }
++            if (*at == '.')
++            {
++                double place = 0.1;
++                for (++at; *at >= '0' && *at <= '9'; ++at, place *= 0.1)
++                {
++                    value += (*at - '0') * place;
++                    digits = true;
++                }
++            }
++            // JavaScript prints tiny alphas as 1.5e-7; the exponent matters only as "almost zero".
++            if (digits && (*at == 'e' || *at == 'E'))
++            {
++                const double scale = std::strtod((std::string{"1"} + at).c_str(), nullptr);
++                value *= scale;
++                ++at;
++                if (*at == '-' || *at == '+')
++                {
++                    ++at;
++                }
++                while (*at >= '0' && *at <= '9')
++                {
++                    ++at;
++                }
++            }
++            if (!digits || count == 4)
++            {
++                return false;
++            }
++            values[count++] = static_cast<float>(negative ? -value : value);
++            while (*at == ' ')
++            {
++                ++at;
++            }
++            if (*at == ',')
++            {
++                ++at;
++                continue;
++            }
++            break;
++        }
++        if (*at != ')' || at[1] != '\0' || count < 3)
++        {
++            return false;
++        }
++        const auto channel = [](float value, float scale) {
++            return static_cast<unsigned char>(std::clamp(value * scale, 0.0f, 255.0f) + 0.5f);
++        };
++        color = nvgRGBA(channel(values[0], 1.f), channel(values[1], 1.f), channel(values[2], 1.f), channel(values[3], 255.f));
++        return true;
++    }
++
+     static NVGcolor StringToColor(Napi::Env env, const std::string& colorString)
+     {
++        if (NVGcolor fast; FastRgbColor(colorString, fast))
++        {
++            return fast;
++        }
++
+         std::string str = colorString;
+         std::transform(str.begin(), str.end(), str.begin(),
+             [](unsigned char c) { return std::tolower(c); });
+diff --git a/Polyfills/Canvas/Source/Context.cpp b/Polyfills/Canvas/Source/Context.cpp
+index e597054..e75143d 100644
+--- a/Polyfills/Canvas/Source/Context.cpp
++++ b/Polyfills/Canvas/Source/Context.cpp
+@@ -30,6 +30,9 @@
+ 
+ #include "stb/stb_truetype.h"
+ 
++#include <napi/pointer.h>
++#include <Babylon/Graphics/Texture.h>
++
+ #include "Canvas.h"
+ #include "CanvasConstants.h"
+ #include "Context.h"
+@@ -144,10 +147,14 @@ namespace Babylon::Polyfills::Internal
+                 InstanceMethod("moveTo", &Context::MoveTo),
+                 InstanceMethod("lineTo", &Context::LineTo),
+                 InstanceMethod("quadraticCurveTo", &Context::QuadraticCurveTo),
++                InstanceMethod("bezierCurveTo", &Context::BezierCurveTo),
++                InstanceMethod("arcTo", &Context::ArcTo),
++                InstanceMethod("ellipse", &Context::Ellipse),
+                 InstanceMethod("measureText", &Context::MeasureText),
+                 InstanceMethod("stroke", &Context::Stroke),
+                 InstanceMethod("fill", &Context::Fill),
+                 InstanceMethod("drawImage", &Context::DrawImage),
++                InstanceMethod("drawNativeTexture", &Context::DrawNativeTexture),
+                 InstanceMethod("getImageData", &Context::GetImageData),
+                 InstanceMethod("createImageData", &Context::CreateImageData),
+                 InstanceMethod("setLineDash", &Context::SetLineDash),
+@@ -158,6 +165,7 @@ namespace Babylon::Polyfills::Internal
+                 InstanceMethod("createRadialGradient", &Context::CreateRadialGradient),
+                 InstanceMethod("getTransform", &Context::GetTransform),
+                 InstanceMethod("setTransform", &Context::SetTransform),
++                InstanceMethod("resetTransform", &Context::ResetTransform),
+                 InstanceMethod("transform", &Context::Transform),
+                 InstanceMethod("dispose", &Context::Dispose),
+                 InstanceMethod("flush", &Context::Flush),
+@@ -167,6 +175,10 @@ namespace Babylon::Polyfills::Internal
+                 InstanceAccessor("filter", &Context::GetFilter, &Context::SetFilter),
+                 InstanceAccessor("direction", &Context::GetDirection, &Context::SetDirection),
+                 InstanceAccessor("font", &Context::GetFont, &Context::SetFont),
++                InstanceAccessor("textAlign", &Context::GetTextAlign, &Context::SetTextAlign),
++                InstanceAccessor("textBaseline", &Context::GetTextBaseline, &Context::SetTextBaseline),
++                InstanceAccessor("globalCompositeOperation", &Context::GetGlobalCompositeOperation, &Context::SetGlobalCompositeOperation),
++                InstanceAccessor("lineDashOffset", &Context::GetLineDashOffset, &Context::SetLineDashOffset),
+                 InstanceAccessor("letterSpacing", &Context::GetLetterSpacing, &Context::SetLetterSpacing),
+                 InstanceAccessor("strokeStyle", &Context::GetStrokeStyle, &Context::SetStrokeStyle),
+                 InstanceAccessor("fillStyle", &Context::GetFillStyle, &Context::SetFillStyle),
+@@ -242,23 +254,13 @@ namespace Babylon::Polyfills::Internal
+     {
+         if (std::holds_alternative<std::string>(style))
+         {
+-            const auto& value = std::get<std::string>(style);
+-            const auto color = value.empty()
+-                ? (stroke
+-                    ? nvgRGBA(0, 0, 0, CanvasConstants::COLOR_CHANNEL_MAX)
+-                    : nvgRGBA(
+-                        CanvasConstants::COLOR_CHANNEL_MAX,
+-                        CanvasConstants::COLOR_CHANNEL_MAX,
+-                        CanvasConstants::COLOR_CHANNEL_MAX,
+-                        CanvasConstants::COLOR_CHANNEL_MAX))
+-                : StringToColor(info.Env(), value);
+             if (stroke)
+             {
+-                nvgStrokeColor(*m_nvg, color);
++                nvgStrokeColor(*m_nvg, m_state.strokeColor);
+             }
+             else
+             {
+-                nvgFillColor(*m_nvg, color);
++                nvgFillColor(*m_nvg, m_state.fillColor);
+             }
+             return;
+         }
+@@ -308,6 +310,54 @@ namespace Babylon::Polyfills::Internal
+         }
+     }
+ 
++    void Context::DrawShadow(const Style& style, bool stroke, const std::function<void()>& draw)
++    {
++        const auto offsetX = static_cast<float>(m_state.shadowOffsetX);
++        const auto offsetY = static_cast<float>(m_state.shadowOffsetY);
++        auto color = m_state.shadowColorValue;
++        if (color.a <= 0.f || (m_state.shadowBlur == 0.0 && offsetX == 0.f && offsetY == 0.f))
++        {
++            return;
++        }
++        // The shadow of a translucent solid shape is as translucent as the shape. A gradient counts as opaque.
++        if (std::holds_alternative<std::string>(style))
++        {
++            color.a *= (stroke ? m_state.strokeColor : m_state.fillColor).a;
++        }
++        if (color.a <= 0.f)
++        {
++            return;
++        }
++
++        nvgSave(*m_nvg);
++        constexpr double BLUR_TO_SIGMA = 0.5;
++        if (m_state.shadowBlur > 0.0)
++        {
++            nanovg_filterstack filterStack;
++            filterStack.ParseString("blur(" + std::to_string(m_state.shadowBlur * BLUR_TO_SIGMA) + "px)");
++            nvgFilterStack(*m_nvg, filterStack);
++        }
++        if (stroke)
++        {
++            nvgStrokeColor(*m_nvg, color);
++        }
++        else
++        {
++            nvgFillColor(*m_nvg, color);
++        }
++        const bool offset = offsetX != 0.f || offsetY != 0.f;
++        if (offset)
++        {
++            nvgOffsetDevice(*m_nvg, offsetX, offsetY);
++        }
++        draw();
++        if (offset)
++        {
++            nvgOffsetDevice(*m_nvg, -offsetX, -offsetY);
++        }
++        nvgRestore(*m_nvg);
++    }
++
+     void Context::FillRect(const Napi::CallbackInfo& info)
+     {
+         auto left = info[0].As<Napi::Number>().FloatValue();
+@@ -319,6 +369,7 @@ namespace Babylon::Polyfills::Internal
+ 
+         nvgRect(*m_nvg, left, top, width, height);
+ 
++        DrawShadow(m_state.fillStyle, false, [this] { nvgFill(*m_nvg); });
+         BindFillStyle(info);
+ 
+         SetFilterStack();
+@@ -341,6 +392,7 @@ namespace Babylon::Polyfills::Internal
+             auto string = value.As<Napi::String>().Utf8Value();
+             const auto color = StringToColor(info.Env(), string);
+             style = string;
++            (stroke ? m_state.strokeColor : m_state.fillColor) = color;
+             if (stroke)
+             {
+                 nvgStrokeColor(*m_nvg, color);
+@@ -414,6 +466,8 @@ namespace Babylon::Polyfills::Internal
+             PlayPath2D(path);
+         }
+ 
++        DrawShadow(m_state.fillStyle, false, [this] { nvgFill(*m_nvg); });
++
+         // Bind the current fillStyle here rather than relying on the nvg state SetFillStyle
+         // leaves behind: assigning a gradient only records the pointer (the paint has to be
+         // rebuilt per draw), and nvgRestore can pop a color set after the last assignment.
+@@ -625,9 +679,32 @@ namespace Babylon::Polyfills::Internal
+ 
+         ScopedPath temporaryPath{*m_nvg};
+         nvgRect(*m_nvg, left, top, width, height);
++        DrawShadow(m_state.strokeStyle, true, [this] { StrokeCurrentPath(); });
+         BindStrokeStyle(info);
+         SetFilterStack();
++        StrokeCurrentPath();
++    }
++
++    void Context::StrokeCurrentPath()
++    {
++        if (m_state.lineDash.empty())
++        {
++            nvgStroke(*m_nvg);
++            return;
++        }
++
++        // An odd list is repeated once, as the spec asks.
++        const size_t count = m_state.lineDash.size();
++        std::vector<float> dashes(count % 2 == 0 ? count : count * 2);
++        for (size_t index = 0; index < dashes.size(); ++index)
++        {
++            dashes[index] = static_cast<float>(m_state.lineDash[index % count]);
++        }
++        NVGsavedPath path;
++        nvgSavePath(*m_nvg, path);
++        nvgDashPath(*m_nvg, dashes.data(), static_cast<int>(dashes.size()), static_cast<float>(m_state.lineDashOffset));
+         nvgStroke(*m_nvg);
++        nvgRestorePath(*m_nvg, path);
+     }
+ 
+     void Context::PlayPath2D(const NativeCanvasPath2D* path)
+@@ -725,9 +802,10 @@ namespace Babylon::Polyfills::Internal
+             PlayPath2D(path);
+         }
+ 
++        DrawShadow(m_state.strokeStyle, true, [this] { StrokeCurrentPath(); });
+         BindStrokeStyle(info);
+         SetFilterStack();
+-        nvgStroke(*m_nvg);
++        StrokeCurrentPath();
+     }
+ 
+     void Context::MoveTo(const Napi::CallbackInfo& info)
+@@ -756,12 +834,148 @@ namespace Babylon::Polyfills::Internal
+         const auto y = info[3].As<Napi::Number>().FloatValue();
+ 
+         m_pathHasNonRect = true;
+-        nvgBezierTo(*m_nvg, cx, cy, cx, cy, x, y);
++        nvgQuadTo(*m_nvg, cx, cy, x, y);
++    }
++
++    void Context::BezierCurveTo(const Napi::CallbackInfo& info)
++    {
++        m_pathHasNonRect = true;
++        nvgBezierTo(*m_nvg,
++            info[0].ToNumber().FloatValue(), info[1].ToNumber().FloatValue(),
++            info[2].ToNumber().FloatValue(), info[3].ToNumber().FloatValue(),
++            info[4].ToNumber().FloatValue(), info[5].ToNumber().FloatValue());
++    }
++
++    void Context::ArcTo(const Napi::CallbackInfo& info)
++    {
++        m_pathHasNonRect = true;
++        nvgArcTo(*m_nvg,
++            info[0].ToNumber().FloatValue(), info[1].ToNumber().FloatValue(),
++            info[2].ToNumber().FloatValue(), info[3].ToNumber().FloatValue(),
++            info[4].ToNumber().FloatValue());
++    }
++
++    // ellipse(x, y, radiusX, radiusY, rotation, startAngle, endAngle, counterclockwise?)
++    void Context::Ellipse(const Napi::CallbackInfo& info)
++    {
++        const auto x = info[0].ToNumber().FloatValue();
++        const auto y = info[1].ToNumber().FloatValue();
++        const auto radiusX = info[2].ToNumber().FloatValue();
++        const auto radiusY = info[3].ToNumber().FloatValue();
++        const auto rotation = info[4].ToNumber().FloatValue();
++        const auto startAngle = info[5].ToNumber().FloatValue();
++        const auto endAngle = info[6].ToNumber().FloatValue();
++        const bool counterclockwise = info.Length() > 7 && info[7].ToBoolean().Value();
++        if (radiusX < 0.f || radiusY < 0.f)
++        {
++            throw Napi::RangeError::New(info.Env(), "Context2D.ellipse: the radii must not be negative.");
++        }
++
++        m_pathHasNonRect = true;
++        // NanoVG transforms path points as they are added: draw the unit circle through the ellipse's own transform.
++        float transform[TRANSFORM_COMPONENT_COUNT];
++        nvgCurrentTransform(*m_nvg, transform);
++        nvgTranslate(*m_nvg, x, y);
++        nvgRotate(*m_nvg, rotation);
++        nvgScale(*m_nvg, radiusX, radiusY);
++        nvgArc(*m_nvg, 0.f, 0.f, 1.f, startAngle, endAngle, counterclockwise ? NVG_CCW : NVG_CW);
++        nvgResetTransform(*m_nvg);
++        nvgTransform(*m_nvg, transform[0], transform[1], transform[2], transform[3], transform[4], transform[5]);
++    }
++
++    Napi::Value Context::GetTextAlign(const Napi::CallbackInfo& info)
++    {
++        return Napi::String::New(info.Env(), m_state.textAlign);
++    }
++
++    void Context::SetTextAlign(const Napi::CallbackInfo&, const Napi::Value& value)
++    {
++        const auto align = value.ToString().Utf8Value();
++        if (align == "start" || align == "end" || align == "left" || align == "right" || align == "center")
++        {
++            m_state.textAlign = align;
++            BindTextAlign();
++        }
++    }
++
++    Napi::Value Context::GetTextBaseline(const Napi::CallbackInfo& info)
++    {
++        return Napi::String::New(info.Env(), m_state.textBaseline);
++    }
++
++    void Context::SetTextBaseline(const Napi::CallbackInfo&, const Napi::Value& value)
++    {
++        const auto baseline = value.ToString().Utf8Value();
++        if (baseline == "top" || baseline == "hanging" || baseline == "middle" ||
++            baseline == "alphabetic" || baseline == "ideographic" || baseline == "bottom")
++        {
++            m_state.textBaseline = baseline;
++            BindTextAlign();
++        }
++    }
++
++    void Context::BindTextAlign()
++    {
++        const bool rtl = m_state.direction == "rtl";
++        const auto& align = m_state.textAlign;
++        const auto& baseline = m_state.textBaseline;
++        int flags = align == "center" ? NVG_ALIGN_CENTER
++            : align == "right" || (align == "end" && !rtl) || (align == "start" && rtl) ? NVG_ALIGN_RIGHT
++                                                                                        : NVG_ALIGN_LEFT;
++        flags |= baseline == "top" || baseline == "hanging" ? NVG_ALIGN_TOP
++            : baseline == "middle"                          ? NVG_ALIGN_MIDDLE
++            : baseline == "bottom" || baseline == "ideographic" ? NVG_ALIGN_BOTTOM
++                                                                : NVG_ALIGN_BASELINE;
++        nvgTextAlign(*m_nvg, flags);
++    }
++
++    Napi::Value Context::GetGlobalCompositeOperation(const Napi::CallbackInfo& info)
++    {
++        return Napi::String::New(info.Env(), m_state.compositeOperation);
++    }
++
++    // Blend-function modes. The modes that also erase the destination outside the shape (source-in, source-out,
++    // destination-in, destination-atop, copy) act only on the pixels the shape covers here.
++    void Context::SetGlobalCompositeOperation(const Napi::CallbackInfo&, const Napi::Value& value)
++    {
++        static const std::map<std::string, int> operations{
++            {"source-over", NVG_SOURCE_OVER},
++            {"source-in", NVG_SOURCE_IN},
++            {"source-out", NVG_SOURCE_OUT},
++            {"source-atop", NVG_ATOP},
++            {"destination-over", NVG_DESTINATION_OVER},
++            {"destination-in", NVG_DESTINATION_IN},
++            {"destination-out", NVG_DESTINATION_OUT},
++            {"destination-atop", NVG_DESTINATION_ATOP},
++            {"lighter", NVG_LIGHTER},
++            {"copy", NVG_COPY},
++            {"xor", NVG_XOR}};
++        const auto name = value.ToString().Utf8Value();
++        const auto operation = operations.find(name);
++        if (operation != operations.end())
++        {
++            m_state.compositeOperation = name;
++            nvgGlobalCompositeOperation(*m_nvg, operation->second);
++        }
++    }
++
++    Napi::Value Context::GetLineDashOffset(const Napi::CallbackInfo& info)
++    {
++        return Napi::Number::New(info.Env(), m_state.lineDashOffset);
++    }
++
++    void Context::SetLineDashOffset(const Napi::CallbackInfo&, const Napi::Value& value)
++    {
++        const double offset = value.ToNumber().DoubleValue();
++        if (std::isfinite(offset))
++        {
++            m_state.lineDashOffset = offset;
++        }
+     }
+ 
+     Napi::Value Context::MeasureText(const Napi::CallbackInfo& info)
+     {
+-        std::string text{info[0].As<Napi::String>()};
++        std::string text{info[0].ToString()};
+ 
+         // SetFont records the face but does not bind it; measure with the same face as FillText.
+         const bool fontBound = SetFontFaceId();
+@@ -811,7 +1025,7 @@ namespace Babylon::Polyfills::Internal
+ 
+     void Context::DrawText(const Napi::CallbackInfo& info, bool stroke)
+     {
+-        std::string text = info[0].As<Napi::String>().Utf8Value();
++        std::string text = info[0].ToString().Utf8Value();
+         const auto x = info[1].As<Napi::Number>().FloatValue();
+         const auto y = info[2].As<Napi::Number>().FloatValue();
+ 
+@@ -826,17 +1040,50 @@ namespace Babylon::Polyfills::Internal
+             return;
+         }
+ 
++        // The optional maximum width condenses the text horizontally around its anchor.
++        float condense{1.f};
++        if (info.Length() > 3 && !info[3].IsUndefined())
++        {
++            const double maxWidth = info[3].ToNumber().DoubleValue();
++            if (std::isfinite(maxWidth))
++            {
++                if (maxWidth <= 0.0)
++                {
++                    return;
++                }
++                const float width = nvgTextBounds(*m_nvg, 0.f, 0.f, text.c_str(), nullptr, nullptr);
++                if (width > maxWidth)
++                {
++                    condense = static_cast<float>(maxWidth) / width;
++                }
++            }
++        }
++        const auto draw = [&] {
++            if (condense == 1.f)
++            {
++                stroke ? nvgStrokeText(*m_nvg, x, y, text.c_str(), nullptr) : nvgText(*m_nvg, x, y, text.c_str(), nullptr);
++                return;
++            }
++            float transform[TRANSFORM_COMPONENT_COUNT];
++            nvgCurrentTransform(*m_nvg, transform);
++            nvgTranslate(*m_nvg, x, y);
++            nvgScale(*m_nvg, condense, 1.f);
++            stroke ? nvgStrokeText(*m_nvg, 0.f, 0.f, text.c_str(), nullptr) : nvgText(*m_nvg, 0.f, 0.f, text.c_str(), nullptr);
++            nvgResetTransform(*m_nvg);
++            nvgTransform(*m_nvg, transform[0], transform[1], transform[2], transform[3], transform[4], transform[5]);
++        };
++
++        DrawShadow(stroke ? m_state.strokeStyle : m_state.fillStyle, stroke, draw);
+         if (stroke)
+         {
+             BindStrokeStyle(info);
+-            nvgStrokeText(*m_nvg, x, y, text.c_str(), nullptr);
+         }
+         else
+         {
+             BindFillStyle(info);
+             SetFilterStack();
+-            nvgText(*m_nvg, x, y, text.c_str(), nullptr);
+         }
++        draw();
+     }
+ 
+     void Context::FillText(const Napi::CallbackInfo& info)
+@@ -844,8 +1091,48 @@ namespace Babylon::Polyfills::Internal
+         DrawText(info, false);
+     }
+ 
++    // Faces are registered with Canvas.loadTTF under "Family" or "Family:700"; the first family of the CSS list that
++    // has a face wins, with the closest weight. Faces registered as "fallback:..." supply missing glyphs.
++    int Context::FindFontFace(const Font& font) const
++    {
++        const auto lower = [](std::string text) {
++            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
++            return text;
++        };
++        for (const auto& familyName : font.Families())
++        {
++            const auto family = lower(familyName);
++            int best{CanvasConstants::INVALID_NANOVG_FONT};
++            int bestDistance{std::numeric_limits<int>::max()};
++            for (const auto& [name, id] : m_fonts)
++            {
++                const auto colon = name.rfind(':');
++                const bool weighted = colon != std::string::npos && colon + 1 < name.size() &&
++                    std::all_of(name.begin() + colon + 1, name.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
++                if (lower(weighted ? name.substr(0, colon) : name) != family)
++                {
++                    continue;
++                }
++                const int weight = weighted ? static_cast<int>(std::strtol(name.c_str() + colon + 1, nullptr, 10)) : 400;
++                const int distance = std::abs(weight - font.Weight());
++                if (distance < bestDistance)
++                {
++                    best = id;
++                    bestDistance = distance;
++                }
++            }
++            if (best != CanvasConstants::INVALID_NANOVG_FONT)
++            {
++                return best;
++            }
++        }
++        return CanvasConstants::INVALID_NANOVG_FONT;
++    }
++
+     void Context::EnsureFontsLoaded()
+     {
++        const auto isFallback = [](const std::string& name) { return name.rfind("fallback:", 0) == 0; };
++        const size_t loaded = m_fonts.size();
+         for (auto& font : NativeCanvas::fontsInfos)
+         {
+             if (m_fonts.end() == m_fonts.find(font.first))
+@@ -854,6 +1141,24 @@ namespace Babylon::Polyfills::Internal
+                 m_fonts[font.first] = nvgCreateFontMem(*m_nvg, font.first.c_str(), font.second.data(), static_cast<int>(font.second.size()), 0);
+             }
+         }
++        if (m_fonts.size() != loaded)
++        {
++            for (const auto& [name, id] : m_fonts)
++            {
++                if (isFallback(name))
++                {
++                    continue;
++                }
++                nvgResetFallbackFontsId(*m_nvg, id);
++                for (const auto& [fallbackName, fallbackId] : m_fonts)
++                {
++                    if (isFallback(fallbackName))
++                    {
++                        nvgAddFallbackFontId(*m_nvg, id, fallbackId);
++                    }
++                }
++            }
++        }
+     }
+ 
+     void Context::Flush(const Napi::CallbackInfo& info)
+@@ -911,13 +1216,16 @@ namespace Babylon::Polyfills::Internal
+         {
+             assert(buffer.isAvailable == true);
+         }
+-        std::function<Babylon::Graphics::FrameBuffer*()> acquire = [this]() -> Babylon::Graphics::FrameBuffer* {
++        std::function<Babylon::Graphics::FrameBuffer*(bool)> acquire = [this, encoder](bool clear) -> Babylon::Graphics::FrameBuffer* {
+             Babylon::Graphics::FrameBuffer *frameBuffer = this->m_canvas->m_frameBufferPool.Acquire();
+             frameBuffer->Bind();
++            if (clear)
++            {
++                frameBuffer->Clear(*encoder, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH | BGFX_CLEAR_STENCIL, 0.f, 0.f, 0.f, 0.f, 1.f, 0);
++            }
+             return frameBuffer;
+         };
+-        std::function<void(Babylon::Graphics::FrameBuffer*)> release = [this, encoder](Babylon::Graphics::FrameBuffer* frameBuffer) -> void {
+-            frameBuffer->Clear(*encoder, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH | BGFX_CLEAR_STENCIL, 0.f, 0.f, 0.f, 0.f, 1.f, 0);
++        std::function<void(Babylon::Graphics::FrameBuffer*)> release = [this](Babylon::Graphics::FrameBuffer* frameBuffer) -> void {
+             this->m_canvas->m_frameBufferPool.Release(frameBuffer);
+             frameBuffer->Unbind();
+         };
+@@ -929,7 +1237,10 @@ namespace Babylon::Polyfills::Internal
+             const auto transparent = m_graphicsContext.AcquireClearPaletteIndex({0.f, 0.f, 0.f, 0.f});
+             return BGFX_SAMPLER_U_BORDER | BGFX_SAMPLER_V_BORDER | BGFX_SAMPLER_BORDER_COLOR(transparent);
+         };
+-        nvgSetFrameBufferPool(*m_nvg, { acquire, release, samplerFlags });
++        const auto dirtyRect = [this](Babylon::Graphics::FrameBuffer* frameBuffer) -> std::array<int, 4>& {
++            return m_canvas->m_frameBufferPool.DirtyRect(frameBuffer);
++        };
++        nvgSetFrameBufferPool(*m_nvg, { acquire, release, samplerFlags, dirtyRect });
+         nvgEndFrame(*m_nvg);
+         ReleaseImagesAfterFlush();
+         ReleaseClipMasksAfterFlush();
+@@ -1330,6 +1641,26 @@ namespace Babylon::Polyfills::Internal
+                 return;
+             }
+ 
++            // Sample the source's render target directly. Both canvases are flushed around the draw, so later drawing on
++            // the source does not show in this picture. Only a canvas drawn onto itself needs the copy below.
++            if (Context* const srcContext = srcCanvas->GetBoundContext(); srcContext != nullptr && srcCanvas != m_canvas)
++            {
++                try
++                {
++                    srcContext->FlushCore();
++                    if (srcCanvas->HasFrameBuffer() &&
++                        DrawTextureHandle(bgfx::getTexture(srcCanvas->GetFrameBuffer().Handle()), width, height, *rectangles, bgfx::getCaps()->originBottomLeft))
++                    {
++                        FlushCore();
++                        return;
++                    }
++                }
++                catch (const std::exception& ex)
++                {
++                    throw Napi::Error::New(info.Env(), ex.what());
++                }
++            }
++
+             // GPU readback of the source canvas (flush + RT blit + readTexture) so
+             // NanoVG draws (fillRect/text/paths) are included.
+             std::vector<uint8_t> rgba(static_cast<size_t>(width) * height * CanvasConstants::RGBA_CHANNEL_COUNT, 0);
+@@ -1582,7 +1913,57 @@ namespace Babylon::Polyfills::Internal
+             static_cast<float>(patternX), static_cast<float>(patternY), paintWidth, paintHeight};
+     }
+ 
+-    void Context::DrawImageCommon(int imageIndex, const DrawImageRectangles& rectangles)
++    // drawNativeTexture(texture, bottomUp, dx, dy, dw, dh): draws a NativeEngine texture, for example what a render target
++    // texture holds. `texture` is InternalTexture._hardwareTexture.underlyingResource; its colors must be premultiplied.
++    void Context::DrawNativeTexture(const Napi::CallbackInfo& info)
++    {
++        if (info.Length() < 6 || !info[0].IsTypedArray())
++        {
++            throw Napi::TypeError::New(info.Env(), "drawNativeTexture expects a native texture, a flag and four numbers.");
++        }
++        const auto* texture = info[0].As<Napi::Pointer<Graphics::Texture>>().Get();
++        if (texture == nullptr || !texture->IsValid())
++        {
++            return;
++        }
++        const std::array<double, 4> arguments{
++            info[2].ToNumber().DoubleValue(), info[3].ToNumber().DoubleValue(),
++            info[4].ToNumber().DoubleValue(), info[5].ToNumber().DoubleValue()};
++        const auto rectangles = ParseDrawImageRectangles(arguments, texture->Width(), texture->Height());
++        if (!rectangles)
++        {
++            return;
++        }
++        try
++        {
++            if (DrawTextureHandle(texture->Handle(), texture->Width(), texture->Height(), *rectangles, info[1].ToBoolean().Value()))
++            {
++                FlushCore();
++            }
++        }
++        catch (const std::exception& ex)
++        {
++            throw Napi::Error::New(info.Env(), ex.what());
++        }
++    }
++
++    bool Context::DrawTextureHandle(bgfx::TextureHandle handle, uint32_t width, uint32_t height, const DrawImageRectangles& rectangles, bool bottomUp)
++    {
++        if (!bgfx::isValid(handle))
++        {
++            return false;
++        }
++        const int imageIndex = nvgCreateImageFromHandle(*m_nvg, handle, static_cast<int>(width), static_cast<int>(height), NVG_IMAGE_PREMULTIPLIED);
++        if (imageIndex == 0)
++        {
++            return false;
++        }
++        RetainImageUntilFlush(imageIndex);
++        DrawImageCommon(imageIndex, rectangles, bottomUp);
++        return true;
++    }
++
++    void Context::DrawImageCommon(int imageIndex, const DrawImageRectangles& rectangles, bool bottomUp)
+     {
+         NVGpaint imagePaint = nvgImagePattern(
+             *m_nvg,
+@@ -1593,6 +1974,11 @@ namespace Babylon::Polyfills::Internal
+             0.f,
+             imageIndex,
+             1.f);
++        if (bottomUp)
++        {
++            imagePaint.xform[3] = -imagePaint.xform[3];
++            imagePaint.xform[5] += rectangles.PatternHeight;
++        }
+ 
+         ScopedPath temporaryPath{*m_nvg};
+         nvgRect(*m_nvg, rectangles.X, rectangles.Y, rectangles.Width, rectangles.Height);
+@@ -1749,8 +2135,7 @@ namespace Babylon::Polyfills::Internal
+ 
+     void Context::SetLineDash(const Napi::CallbackInfo& info)
+     {
+-        // NanoVG cannot draw dashed strokes. Retain valid patterns for round-tripping,
+-        // but draw solid and leave the previous list unchanged when validation fails.
++        // Leave the previous list unchanged when validation fails.
+         std::vector<double> parsed;
+ 
+         if (info.Length() > 0)
+@@ -1779,17 +2164,12 @@ namespace Babylon::Polyfills::Internal
+             }
+         }
+ 
+-        m_state.lineDash = std::move(parsed);
+-
+-        if (!m_state.lineDash.empty())
++        // A list of zeros means a solid line.
++        if (std::all_of(parsed.begin(), parsed.end(), [](double value) { return value == 0.0; }))
+         {
+-            static bool warned = false;
+-            if (!warned)
+-            {
+-                warned = true;
+-                fprintf(stderr, "Context2D.setLineDash: dashed strokes are not supported; drawing solid.\n");
+-            }
++            parsed.clear();
+         }
++        m_state.lineDash = std::move(parsed);
+     }
+ 
+     Napi::Value Context::GetLineDash(const Napi::CallbackInfo& info)
+@@ -1864,6 +2244,11 @@ namespace Babylon::Polyfills::Internal
+         return obj;
+     }
+ 
++    void Context::ResetTransform(const Napi::CallbackInfo&)
++    {
++        nvgResetTransform(*m_nvg);
++    }
++
+     void Context::SetTransform(const Napi::CallbackInfo& info)
+     {
+         const auto a = info[0].As<Napi::Number>().FloatValue();
+@@ -1947,6 +2332,7 @@ namespace Babylon::Polyfills::Internal
+         if (direction == "ltr" || direction == "rtl")
+         {
+             m_state.direction = direction;
++            BindTextAlign();
+         }
+     }
+ 
+@@ -1970,15 +2356,7 @@ namespace Babylon::Polyfills::Internal
+ 
+         nvgFontSize(*m_nvg, font->Size());
+         EnsureFontsLoaded();
+-        if (m_fonts.find(font->Familiy()) == m_fonts.end())
+-        {
+-            // TODO: handle finding font face for a specific weight and style
+-            m_state.currentFontId = CanvasConstants::INVALID_NANOVG_FONT;
+-        }
+-        else
+-        {
+-            m_state.currentFontId = m_fonts.at(font->Familiy());
+-        }
++        m_state.currentFontId = FindFontFace(*font);
+ 
+         m_state.font = std::move(*font);
+     }
+@@ -2031,23 +2409,6 @@ namespace Babylon::Polyfills::Internal
+         nvgGlobalAlpha(*m_nvg, m_state.globalAlpha);
+     }
+ 
+-    // NanoVG has no shadow primitive. Store the attributes for spec-compliant
+-    // round-tripping and warn once only when a shadow is actually requested.
+-    void Context::WarnShadowUnsupported()
+-    {
+-        if (m_state.shadowBlur == 0.0 && m_state.shadowOffsetX == 0.0 && m_state.shadowOffsetY == 0.0)
+-        {
+-            return;
+-        }
+-
+-        static bool warned = false;
+-        if (!warned)
+-        {
+-            warned = true;
+-            fprintf(stderr, "Context2D: shadows are not supported; drawing without a shadow.\n");
+-        }
+-    }
+-
+     Napi::Value Context::GetShadowColor(const Napi::CallbackInfo& info)
+     {
+         return Napi::String::New(info.Env(), m_state.shadowColor);
+@@ -2059,7 +2420,7 @@ namespace Babylon::Polyfills::Internal
+         const auto color = value.As<Napi::String>().Utf8Value();
+         try
+         {
+-            StringToColor(info.Env(), color);
++            m_state.shadowColorValue = StringToColor(info.Env(), color);
+         }
+         catch (const Napi::Error&)
+         {
+@@ -2084,7 +2445,6 @@ namespace Babylon::Polyfills::Internal
+         }
+ 
+         m_state.shadowBlur = blur;
+-        WarnShadowUnsupported();
+     }
+ 
+     Napi::Value Context::GetShadowOffsetX(const Napi::CallbackInfo& info)
+@@ -2101,7 +2461,6 @@ namespace Babylon::Polyfills::Internal
+         }
+ 
+         m_state.shadowOffsetX = offset;
+-        WarnShadowUnsupported();
+     }
+ 
+     Napi::Value Context::GetShadowOffsetY(const Napi::CallbackInfo& info)
+@@ -2118,6 +2477,5 @@ namespace Babylon::Polyfills::Internal
+         }
+ 
+         m_state.shadowOffsetY = offset;
+-        WarnShadowUnsupported();
+     }
+ }
+diff --git a/Polyfills/Canvas/Source/Context.h b/Polyfills/Canvas/Source/Context.h
+index 3f0687d..ad1d532 100644
+--- a/Polyfills/Canvas/Source/Context.h
++++ b/Polyfills/Canvas/Source/Context.h
+@@ -6,7 +6,9 @@
+ #include "Path2D.h"
+ #include "Font.h"
+ #include "CanvasConstants.h"
++#include "nanovg/nanovg.h"
+ #include "nanovg/nanovg_filterstack.h"
++#include <functional>
+ #include <variant>
+ #include <vector>
+ #include <cstdint>
+@@ -66,6 +68,7 @@ namespace Babylon::Polyfills::Internal
+         void PutImageData(const Napi::CallbackInfo&);
+         void Arc(const Napi::CallbackInfo&);
+         void DrawImage(const Napi::CallbackInfo&);
++        void DrawNativeTexture(const Napi::CallbackInfo&);
+         Napi::Value GetImageData(const Napi::CallbackInfo&);
+         Napi::Value CreateImageData(const Napi::CallbackInfo&);
+         void SetLineDash(const Napi::CallbackInfo&);
+@@ -76,7 +79,21 @@ namespace Babylon::Polyfills::Internal
+         Napi::Value GetTransform(const Napi::CallbackInfo&);
+         void SetTransform(const Napi::CallbackInfo&);
+         void Transform(const Napi::CallbackInfo&);
++        void ResetTransform(const Napi::CallbackInfo&);
+         void QuadraticCurveTo(const Napi::CallbackInfo&);
++        void BezierCurveTo(const Napi::CallbackInfo&);
++        void ArcTo(const Napi::CallbackInfo&);
++        void Ellipse(const Napi::CallbackInfo&);
++        Napi::Value GetTextAlign(const Napi::CallbackInfo&);
++        void SetTextAlign(const Napi::CallbackInfo&, const Napi::Value& value);
++        Napi::Value GetTextBaseline(const Napi::CallbackInfo&);
++        void SetTextBaseline(const Napi::CallbackInfo&, const Napi::Value& value);
++        void BindTextAlign();
++        Napi::Value GetGlobalCompositeOperation(const Napi::CallbackInfo&);
++        void SetGlobalCompositeOperation(const Napi::CallbackInfo&, const Napi::Value& value);
++        Napi::Value GetLineDashOffset(const Napi::CallbackInfo&);
++        void SetLineDashOffset(const Napi::CallbackInfo&, const Napi::Value& value);
++        void StrokeCurrentPath();
+         Napi::Value GetFillStyle(const Napi::CallbackInfo&);
+         void SetFillStyle(const Napi::CallbackInfo&, const Napi::Value& value);
+         Napi::Value GetStrokeStyle(const Napi::CallbackInfo&);
+@@ -107,7 +124,6 @@ namespace Babylon::Polyfills::Internal
+         void SetShadowOffsetX(const Napi::CallbackInfo&, const Napi::Value& value);
+         Napi::Value GetShadowOffsetY(const Napi::CallbackInfo&);
+         void SetShadowOffsetY(const Napi::CallbackInfo&, const Napi::Value& value);
+-        void WarnShadowUnsupported();
+         void Dispose(const Napi::CallbackInfo&);
+         void Dispose();
+         bool SetFontFaceId();
+@@ -131,27 +147,33 @@ namespace Babylon::Polyfills::Internal
+         struct State
+         {
+             static constexpr float DEFAULT_MITER_LIMIT = 10.f;
++            static constexpr NVGcolor BLACK{{{0.f, 0.f, 0.f, 1.f}}};
+ 
+             std::shared_ptr<ClipMask> clipMask;
+-            Style fillStyle{};
+-            Style strokeStyle{};
++            Style fillStyle{std::string{"#000000"}};
++            Style strokeStyle{std::string{"#000000"}};
++            // The parsed form of a string style, so that a draw does not parse it again.
++            NVGcolor fillColor{BLACK};
++            NVGcolor strokeColor{BLACK};
+             // Defaults must match both NanoVG's reset state and Canvas2D.
+             std::string lineCap{"butt"};   // 'butt', 'round', 'square'
+             std::string lineJoin{"miter"}; // 'round', 'bevel', 'miter'
+ 
+-            // Dash pattern from setLineDash. Retained only so getLineDash() round-trips;
+-            // strokes are always drawn solid (nanovg has no dashed stroke).
++            // Dash pattern from setLineDash, applied to paths and rectangles (not to text) when they are stroked.
+             std::vector<double> lineDash{};
++            double lineDashOffset{0.0};
+ 
+-            // Shadow attributes from shadowColor/shadowBlur/shadowOffsetX/shadowOffsetY.
+-            // Retained only so the getters round-trip; nanovg has no shadow primitive,
+-            // so nothing is ever drawn from them. Defaults are the spec's.
++            // Shadow attributes; drawn by DrawShadow. Defaults are the spec's.
+             std::string shadowColor{"rgba(0, 0, 0, 0)"};
++            NVGcolor shadowColorValue{{{0.f, 0.f, 0.f, 0.f}}};
+             double shadowBlur{0.0};
+             double shadowOffsetX{0.0};
+             double shadowOffsetY{0.0};
+             std::string filter{};
+             std::string direction{"ltr"}; // 'ltr', 'rtl'
++            std::string textAlign{"start"};         // 'start', 'end', 'left', 'right', 'center'
++            std::string textBaseline{"alphabetic"}; // 'top', 'hanging', 'middle', 'alphabetic', 'ideographic', 'bottom'
++            std::string compositeOperation{"source-over"};
+             float miterLimit{DEFAULT_MITER_LIMIT};
+             float lineWidth{1.f};
+             float globalAlpha{1.f};
+@@ -192,6 +214,9 @@ namespace Babylon::Polyfills::Internal
+         // Transient ImageData/canvas snapshots stay alive until nvgEndFrame has
+         // consumed every queued draw that references them.
+         std::vector<int> m_imagesPendingFlush;
++        // Draws the shape once more underneath, blurred and in the shadow color. draw() must only submit the shape.
++        void DrawShadow(const Style& style, bool stroke, const std::function<void()>& draw);
++        int FindFontFace(const Font& font) const;
+         Napi::Value GetStyle(const Style& style);
+         void SetStyle(const Napi::CallbackInfo& info, const Napi::Value& value, Style& style, bool stroke);
+         void BindStyle(const Napi::CallbackInfo& info, const Style& style, bool stroke);
+@@ -210,7 +235,9 @@ namespace Babylon::Polyfills::Internal
+             float PatternX, PatternY, PatternWidth, PatternHeight;
+         };
+         static std::optional<DrawImageRectangles> ParseDrawImageRectangles(std::span<const double> arguments, uint32_t srcWidth, uint32_t srcHeight);
+-        void DrawImageCommon(int imageIndex, const DrawImageRectangles& rectangles);
++        // bottomUp: the texture's first row is the bottom of the picture (an OpenGL render target).
++        void DrawImageCommon(int imageIndex, const DrawImageRectangles& rectangles, bool bottomUp = false);
++        bool DrawTextureHandle(bgfx::TextureHandle handle, uint32_t width, uint32_t height, const DrawImageRectangles& rectangles, bool bottomUp);
+ 
+         friend class Canvas;
+     };
+diff --git a/Polyfills/Canvas/Source/Font.cpp b/Polyfills/Canvas/Source/Font.cpp
+index 855b86d..f4e3d3f 100644
+--- a/Polyfills/Canvas/Source/Font.cpp
++++ b/Polyfills/Canvas/Source/Font.cpp
+@@ -166,6 +166,28 @@ namespace Babylon::Polyfills::Internal
+         }
+         font.m_size = size;
+ 
++        for (auto at = begin; at != end;)
++        {
++            const auto comma = std::find(at, end, ',');
++            std::string family{at, comma};
++            const auto isOuter = [](char c) { return c == ' ' || c == '"' || c == '\''; };
++            while (!family.empty() && isOuter(family.back()))
++            {
++                family.pop_back();
++            }
++            size_t skip{};
++            while (skip < family.size() && isOuter(family[skip]))
++            {
++                ++skip;
++            }
++            family.erase(0, skip);
++            if (!family.empty())
++            {
++                font.m_families.push_back(std::move(family));
++            }
++            at = comma == end ? end : comma + 1;
++        }
++
+         if (std::regex_search(begin, end, match, FAMILY_IDENT_REGEX))
+         {
+             // An unquoted family name is a sequence of identifiers joined by single spaces.
+diff --git a/Polyfills/Canvas/Source/Font.h b/Polyfills/Canvas/Source/Font.h
+index 15263d3..571617c 100644
+--- a/Polyfills/Canvas/Source/Font.h
++++ b/Polyfills/Canvas/Source/Font.h
+@@ -26,6 +26,9 @@ namespace Babylon::Polyfills::Internal
+ 
+         float Size() const { return m_size; }
+         const std::string& Familiy() const { return m_family; }
++        // Every family of the font shorthand, in order, without quotes.
++        const std::vector<std::string>& Families() const { return m_families; }
++        int Weight() const { return m_weight; }
+ 
+     private:
+         static constexpr const int NORMAL_WEIGHT = 400;
+@@ -36,5 +39,6 @@ namespace Babylon::Polyfills::Internal
+         int m_weight{NORMAL_WEIGHT};
+         float m_size{DEFAULT_SIZE_PX};
+         std::string m_family{"sans-serif"};
++        std::vector<std::string> m_families{};
+     };
+ }
+diff --git a/Polyfills/Canvas/Source/FrameBufferPool.cpp b/Polyfills/Canvas/Source/FrameBufferPool.cpp
+index bab9562..26d48d6 100644
+--- a/Polyfills/Canvas/Source/FrameBufferPool.cpp
++++ b/Polyfills/Canvas/Source/FrameBufferPool.cpp
+@@ -124,6 +124,18 @@ namespace Babylon::Polyfills
+         throw std::runtime_error("No available frame buffer in pool.");
+     }
+ 
++    std::array<int, 4>& FrameBufferPool::DirtyRect(const Graphics::FrameBuffer* frameBuffer)
++    {
++        for (auto& buffer : mPoolBuffers)
++        {
++            if (buffer.frameBuffer == frameBuffer)
++            {
++                return buffer.dirtyRect;
++            }
++        }
++        throw std::runtime_error("The frame buffer is not part of this pool.");
++    }
++
+     void FrameBufferPool::Release(Graphics::FrameBuffer* frameBuffer)
+     {
+         for (auto& buffer : mPoolBuffers)
+diff --git a/Polyfills/Canvas/Source/FrameBufferPool.h b/Polyfills/Canvas/Source/FrameBufferPool.h
+index 69e8ef1..8357899 100644
+--- a/Polyfills/Canvas/Source/FrameBufferPool.h
++++ b/Polyfills/Canvas/Source/FrameBufferPool.h
+@@ -2,6 +2,8 @@
+ 
+ #include <Babylon/Graphics/DeviceContext.h>
+ #include <Babylon/Graphics/FrameBuffer.h>
++#include <array>
++#include <vector>
+ 
+ namespace Babylon::Polyfills
+ {
+@@ -12,11 +14,14 @@ namespace Babylon::Polyfills
+         {
+             Graphics::FrameBuffer* frameBuffer;
+             bool isAvailable;
++            // x0, y0, x1, y1 of the pixels that may be other than transparent; everything outside is.
++            std::array<int, 4> dirtyRect{};
+         };
+         Graphics::FrameBuffer* Acquire();
+         void Add(int nBuffers);
+         void Clear();
+         void Release(Graphics::FrameBuffer* frameBuffer);
++        std::array<int, 4>& DirtyRect(const Graphics::FrameBuffer* frameBuffer);
+         void SetDimensions(int width, int height);
+         void SetGraphicsContext(Graphics::DeviceContext *graphicsContext);
+         const std::vector<PoolBuffer>& GetPoolBuffers();
+diff --git a/Polyfills/Canvas/Source/nanovg/fontstash.h b/Polyfills/Canvas/Source/nanovg/fontstash.h
+index 9cb2cee..e8cc684 100644
+--- a/Polyfills/Canvas/Source/nanovg/fontstash.h
++++ b/Polyfills/Canvas/Source/nanovg/fontstash.h
+@@ -307,7 +307,10 @@ int fons__tt_loadFont(FONScontext *context, FONSttFontImpl *font, unsigned char
+ 	FONS_NOTUSED(dataSize);
+ 
+ 	font->font.userdata = context;
+-	stbError = stbtt_InitFont(&font->font, data, 0);
++	// A TrueType collection (.ttc, the usual form of CJK system fonts) starts with a table of offsets.
++	const int offset = stbtt_GetFontOffsetForIndex(data, 0);
++	if (offset < 0) return 0;
++	stbError = stbtt_InitFont(&font->font, data, offset);
+ 	return stbError;
+ }
+ 
+@@ -832,6 +835,11 @@ static FONSstate* fons__getState(FONScontext* stash)
+ 	return &stash->states[stash->nstates-1];
+ }
+ 
++void fonsResetFallbackFont(FONScontext* stash, int base)
++{
++	stash->fonts[base]->nfallbacks = 0;
++}
++
+ int fonsAddFallbackFont(FONScontext* stash, int base, int fallback)
+ {
+ 	FONSfont* baseFont = stash->fonts[base];
+diff --git a/Polyfills/Canvas/Source/nanovg/nanovg.cpp b/Polyfills/Canvas/Source/nanovg/nanovg.cpp
+index 1e295ee..1501978 100644
+--- a/Polyfills/Canvas/Source/nanovg/nanovg.cpp
++++ b/Polyfills/Canvas/Source/nanovg/nanovg.cpp
+@@ -21,6 +21,7 @@
+ #include <math.h>
+ #include <memory.h>
+ 
++#include <vector>
+ #include "nanovg.h"
+ #include "../nanosvg.h"
+ #define NANOSVGRAST_IMPLEMENTATION
+@@ -2090,20 +2091,30 @@ void nvgMoveTo(NVGcontext* ctx, float x, float y)
+ 	nvg__appendCommands(ctx, vals, NVG_COUNTOF(vals));
+ }
+ 
++// Canvas2D: a segment that starts an empty path begins at its first point ("ensure there is a subpath").
++static void nvg__ensurePath(NVGcontext* ctx, float x, float y)
++{
++	if (ctx->ncommands == 0)
++		nvgMoveTo(ctx, x, y);
++}
++
+ void nvgLineTo(NVGcontext* ctx, float x, float y)
+ {
++	nvg__ensurePath(ctx, x, y);
+ 	float vals[] = { NVG_LINETO, x, y };
+ 	nvg__appendCommands(ctx, vals, NVG_COUNTOF(vals));
+ }
+ 
+ void nvgBezierTo(NVGcontext* ctx, float c1x, float c1y, float c2x, float c2y, float x, float y)
+ {
++	nvg__ensurePath(ctx, c1x, c1y);
+ 	float vals[] = { NVG_BEZIERTO, c1x, c1y, c2x, c2y, x, y };
+ 	nvg__appendCommands(ctx, vals, NVG_COUNTOF(vals));
+ }
+ 
+ void nvgQuadTo(NVGcontext* ctx, float cx, float cy, float x, float y)
+ {
++	nvg__ensurePath(ctx, cx, cy);
+ 	float x0 = ctx->commandx;
+ 	float y0 = ctx->commandy;
+ 	float vals[] = { NVG_BEZIERTO,
+@@ -2369,6 +2380,105 @@ void nvgFill(NVGcontext* ctx)
+ 	}
+ }
+ 
++void nvgOffsetDevice(NVGcontext* ctx, float dx, float dy)
++{
++	NVGstate* state = nvg__getState(ctx);
++	int i = 0;
++	while (i < ctx->ncommands) {
++		float* c = &ctx->commands[i];
++		switch ((int)c[0]) {
++		case NVG_MOVETO:
++		case NVG_LINETO:
++			c[1] += dx; c[2] += dy;
++			i += 3;
++			break;
++		case NVG_BEZIERTO:
++			c[1] += dx; c[2] += dy;
++			c[3] += dx; c[4] += dy;
++			c[5] += dx; c[6] += dy;
++			i += 7;
++			break;
++		case NVG_WINDING:
++			i += 2;
++			break;
++		default:
++			i++;
++		}
++	}
++	nvg__clearPathCache(ctx);
++	state->xform[4] += dx;
++	state->xform[5] += dy;
++}
++
++void nvgDashPath(NVGcontext* ctx, const float* dashes, int ndashes, float offset)
++{
++	NVGstate* state = nvg__getState(ctx);
++	const float scale = nvg__getAverageScale(state->xform);
++	float total = 0.0f, xform[6];
++	std::vector<std::vector<float>> lines;
++	int i, j;
++
++	for (i = 0; i < ndashes; i++) total += dashes[i] * scale;
++	if (ndashes < 2 || !(total > 1e-3f)) return;
++
++	nvg__flattenPaths(ctx);
++	for (i = 0; i < ctx->cache->npaths; i++) {
++		const NVGpath* path = &ctx->cache->paths[i];
++		std::vector<float> line;
++		for (j = 0; j < path->count; j++) {
++			const NVGpoint* pt = &ctx->cache->points[path->first + j];
++			line.push_back(pt->x);
++			line.push_back(pt->y);
++		}
++		if (path->closed && path->count > 0) {
++			line.push_back(line[0]);
++			line.push_back(line[1]);
++		}
++		lines.push_back(std::move(line));
++	}
++
++	nvgBeginPath(ctx);
++	// The flattened points are in device space already.
++	memcpy(xform, state->xform, sizeof(xform));
++	nvgTransformIdentity(state->xform);
++	for (const auto& line : lines) {
++		float phase = fmodf(offset * scale, total);
++		int index = 0;
++		float left;
++		bool on;
++		if (phase < 0.0f) phase += total;
++		while (phase >= dashes[index] * scale) {
++			phase -= dashes[index] * scale;
++			index = (index + 1) % ndashes;
++		}
++		left = dashes[index] * scale - phase;
++		on = (index & 1) == 0;
++		if (line.size() < 4) continue;
++		if (on) nvgMoveTo(ctx, line[0], line[1]);
++		for (size_t k = 2; k + 1 < line.size(); k += 2) {
++			float x0 = line[k-2], y0 = line[k-1];
++			const float x1 = line[k], y1 = line[k+1];
++			float len = sqrtf((x1-x0)*(x1-x0) + (y1-y0)*(y1-y0));
++			while (len > left) {
++				const float t = left / len;
++				x0 += (x1-x0) * t;
++				y0 += (y1-y0) * t;
++				len -= left;
++				if (on) nvgLineTo(ctx, x0, y0);
++				do {
++					index = (index + 1) % ndashes;
++					on = !on;
++					left = dashes[index] * scale;
++				} while (left <= 0.0f);
++				if (on) nvgMoveTo(ctx, x0, y0);
++			}
++			left -= len;
++			if (on) nvgLineTo(ctx, x1, y1);
++		}
++	}
++	memcpy(state->xform, xform, sizeof(xform));
++}
++
+ void nvgStroke(NVGcontext* ctx)
+ {
+ 	NVGstate* state = nvg__getState(ctx);
+@@ -2435,6 +2545,11 @@ int nvgAddFallbackFontId(NVGcontext* ctx, int baseFont, int fallbackFont)
+ 	return fonsAddFallbackFont(ctx->fs, baseFont, fallbackFont);
+ }
+ 
++void nvgResetFallbackFontsId(NVGcontext* ctx, int baseFont)
++{
++	if (baseFont != -1) fonsResetFallbackFont(ctx->fs, baseFont);
++}
++
+ int nvgAddFallbackFont(NVGcontext* ctx, const char* baseFont, const char* fallbackFont)
+ {
+ 	return nvgAddFallbackFontId(ctx, nvgFindFont(ctx, baseFont), nvgFindFont(ctx, fallbackFont));
+@@ -2536,9 +2651,13 @@ static int nvg__allocTextAtlas(NVGcontext* ctx)
+ 	return 1;
+ }
+ 
+-static void nvg__renderText(NVGcontext* ctx, NVGpaint* paint, NVGvertex* verts, int nverts)
++static void nvg__renderText(NVGcontext* ctx, const NVGpaint* textPaint, NVGvertex* verts, int nverts)
+ {
+ 	NVGstate* state = nvg__getState(ctx);
++	// A string that fills the glyph atlas is drawn in several parts: each needs the caller's paint, not the one the
++	// previous part left behind (which drew the rest of the string black).
++	NVGpaint partPaint = *textPaint;
++	NVGpaint* paint = &partPaint;
+ 
+ 	// Render triangles.
+ 	if (paint->image)
+diff --git a/Polyfills/Canvas/Source/nanovg/nanovg.h b/Polyfills/Canvas/Source/nanovg/nanovg.h
+index 3a5f825..11bb306 100644
+--- a/Polyfills/Canvas/Source/nanovg/nanovg.h
++++ b/Polyfills/Canvas/Source/nanovg/nanovg.h
+@@ -573,6 +573,7 @@ int nvgFindFont(NVGcontext* ctx, const char* name);
+ 
+ // Adds a fallback font by handle.
+ int nvgAddFallbackFontId(NVGcontext* ctx, int baseFont, int fallbackFont);
++void nvgResetFallbackFontsId(NVGcontext* ctx, int baseFont);
+ 
+ // Adds a fallback font by name.
+ int nvgAddFallbackFont(NVGcontext* ctx, const char* baseFont, const char* fallbackFont);
+@@ -636,6 +637,12 @@ void nvgTextMetrics(NVGcontext* ctx, float* ascender, float* descender, float* l
+ int nvgTextBreakLines(NVGcontext* ctx, const char* string, const char* end, float breakRowWidth, NVGtextRow* rows, int maxRows);
+ 
+ void nvgFilterStack(NVGcontext* ctx, nanovg_filterstack& filterStack);
++
++// Shifts the current path and the current transform by a device-space offset (Canvas2D shadow offsets ignore the transform).
++void nvgOffsetDevice(NVGcontext* ctx, float dx, float dy);
++
++// Replaces the current path with its dashes. Lengths are in user space; ndashes must be even and the sum positive.
++void nvgDashPath(NVGcontext* ctx, const float* dashes, int ndashes, float offset);
+ //
+ // Internal Render API
+ //
+diff --git a/Polyfills/Canvas/Source/nanovg/nanovg_babylon.cpp b/Polyfills/Canvas/Source/nanovg/nanovg_babylon.cpp
+index 51d9672..72423ec 100644
+--- a/Polyfills/Canvas/Source/nanovg/nanovg_babylon.cpp
++++ b/Polyfills/Canvas/Source/nanovg/nanovg_babylon.cpp
+@@ -344,6 +344,7 @@ namespace
+         // unfiltered views to avoid exhausting the per-frame view budget.
+         bool canvasViewNeedsRefresh;
+         bool deferClip;
++        bool filterMirrored;
+ 
+         struct GLNVGtexture* textures;
+         float view[VEC2_COMPONENT_COUNT];
+@@ -522,7 +523,11 @@ namespace
+                         , false
+                         , 1
+                         , NVG_TEXTURE_RGBA == _type ? bgfx::TextureFormat::RGBA8 : bgfx::TextureFormat::R8
+-                        , BGFX_SAMPLER_NONE
++                        // NanoVG images clamp unless they ask to repeat. Gradients depend on it: the color before the
++                        // first stop and after the last one is the edge texel.
++                        , ((_flags & NVG_IMAGE_REPEATX) ? BGFX_SAMPLER_NONE : BGFX_SAMPLER_U_CLAMP)
++                            | ((_flags & NVG_IMAGE_REPEATY) ? BGFX_SAMPLER_NONE : BGFX_SAMPLER_V_CLAMP)
++                            | ((_flags & NVG_IMAGE_NEAREST) ? BGFX_SAMPLER_POINT : BGFX_SAMPLER_NONE)
+                         );
+ 
+         if (NULL != mem)
+@@ -842,7 +847,9 @@ namespace
+ 
+     static bool glnvg__isBatchableSolidFill(GLNVGcontext* gl, const GLNVGcall& call)
+     {
+-        // Packed vertex colors exactly preserve opaque CSS byte colors. Other paints keep the uniform shader path.
++        // Packed vertex colors exactly preserve opaque CSS byte colors. Translucent colors are packed premultiplied,
++        // which rounds to at most half a byte step: without this every translucent fillRect of a noise texture
++        // (tens of thousands per canvas) is a draw call of its own.
+         if (call.type != GLNVG_CONVEXFILL
+             || call.image != 0
+             || call.image2 != 0
+@@ -865,11 +872,11 @@ namespace
+             || frag->innerCol.r != frag->outerCol.r
+             || frag->innerCol.g != frag->outerCol.g
+             || frag->innerCol.b != frag->outerCol.b
+-            || frag->innerCol.a != 1.0f
+-            || frag->outerCol.a != 1.0f
+-            || !glnvg__isByteColor(frag->innerCol.r)
+-            || !glnvg__isByteColor(frag->innerCol.g)
+-            || !glnvg__isByteColor(frag->innerCol.b))
++            || frag->innerCol.a != frag->outerCol.a
++            || (frag->innerCol.a == 1.0f
++                && (!glnvg__isByteColor(frag->innerCol.r)
++                    || !glnvg__isByteColor(frag->innerCol.g)
++                    || !glnvg__isByteColor(frag->innerCol.b))))
+         {
+             return false;
+         }
+@@ -887,7 +894,7 @@ namespace
+ 
+     static uint8_t glnvg__colorByte(float value)
+     {
+-        return static_cast<uint8_t>(std::round(value * 255.0f));
++        return static_cast<uint8_t>(std::round(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+     }
+ 
+     static void glnvg__appendSolidVertex(std::vector<SolidVertex>& vertices, const NVGvertex& vertex, const NVGcolor& color)
+@@ -900,7 +907,7 @@ namespace
+             glnvg__colorByte(color.r),
+             glnvg__colorByte(color.g),
+             glnvg__colorByte(color.b),
+-            UINT8_MAX});
++            glnvg__colorByte(color.a)});
+     }
+ 
+     static void glnvg__appendTriangleStripIndices(std::vector<uint16_t>& indices, uint16_t base, uint32_t count)
+@@ -1088,6 +1095,90 @@ namespace
+         return call->filterStack.HasFilters() && nvg__fragUniformPtr(gl, glnvg__paintUniformOffset(gl, call))->clipImage != 0;
+     }
+ 
++    // A blur of one glyph of a large texture atlas must not cost several passes over the whole atlas: every pass is
++    // scissored to what can change. Canvas and bgfx scissor coordinates are both top-left.
++    using GLNVGrect = std::array<int, 4>; // x0, y0, x1, y1
++
++    static GLNVGrect glnvg__callBounds(GLNVGcontext* gl, const GLNVGcall* call)
++    {
++        float x0 = 1e6f, y0 = 1e6f, x1 = -1e6f, y1 = -1e6f;
++        const auto add = [&](int offset, int count) {
++            for (int ii = offset; ii < offset + count; ++ii)
++            {
++                x0 = std::min(x0, gl->verts[ii].x);
++                y0 = std::min(y0, gl->verts[ii].y);
++                x1 = std::max(x1, gl->verts[ii].x);
++                y1 = std::max(y1, gl->verts[ii].y);
++            }
++        };
++        for (int ii = 0; ii < call->pathCount; ++ii)
++        {
++            const GLNVGpath& path = gl->paths[call->pathOffset + ii];
++            add(path.fillOffset, path.fillCount);
++            add(path.strokeOffset, path.strokeCount);
++        }
++        if (call->type == GLNVG_TRIANGLES)
++        {
++            add(call->vertexOffset, call->vertexCount);
++        }
++
++        const float extent = static_cast<float>(call->filterStack.Extent() + 1);
++        const auto clampTo = [](float value, float limit) { return static_cast<int>(std::clamp(value, 0.f, limit)); };
++        return {
++            clampTo(std::floor(x0) - extent, gl->view[0]),
++            clampTo(std::floor(y0) - extent, gl->view[1]),
++            clampTo(std::ceil(x1) + extent, gl->view[0]),
++            clampTo(std::ceil(y1) + extent, gl->view[1])};
++    }
++
++    static bool glnvg__isEmpty(const GLNVGrect& rect)
++    {
++        return rect[0] >= rect[2] || rect[1] >= rect[3];
++    }
++
++    static void glnvg__setScissor(GLNVGcontext* gl, const GLNVGrect& rect)
++    {
++        gl->encoder->setScissor(static_cast<uint16_t>(rect[0]), static_cast<uint16_t>(rect[1]),
++            static_cast<uint16_t>(std::max(rect[2] - rect[0], 1)), static_cast<uint16_t>(std::max(rect[3] - rect[1], 1)));
++    }
++
++    static void glnvg__markFirstPass(GLNVGcontext* gl, GLNVGcall* call, Babylon::Graphics::FrameBuffer* outBuffer)
++    {
++        gl->filterMirrored = false;
++        if (outBuffer != gl->frameBuffer)
++        {
++            // The buffer has just been cleared.
++            gl->frameBufferPool.dirtyRect(outBuffer) = glnvg__callBounds(gl, call);
++        }
++    }
++
++    static void glnvg__filterPass(GLNVGcontext* gl, GLNVGcall* call, bgfx::ProgramHandle prog,
++        Babylon::Graphics::FrameBuffer* inBuffer, Babylon::Graphics::FrameBuffer* outBuffer)
++    {
++        GLNVGrect bounds = glnvg__callBounds(gl, call);
++        // vs_fspass turns the picture upside down when the render target's origin is at the bottom. The number of passes
++        // is even, so the result is upright again, but every other buffer in between is mirrored.
++        gl->filterMirrored = gl->filterMirrored != bgfx::getCaps()->originBottomLeft;
++        if (gl->filterMirrored)
++        {
++            const int height = static_cast<int>(gl->view[1]);
++            bounds = {bounds[0], height - bounds[3], bounds[2], height - bounds[1]};
++        }
++        // Also overwrite what an earlier blur left in this buffer: the next pass reads around the bounds.
++        GLNVGrect& dirty = gl->frameBufferPool.dirtyRect(outBuffer);
++        GLNVGrect rect = bounds;
++        if (!glnvg__isEmpty(dirty))
++        {
++            rect = {std::min(rect[0], dirty[0]), std::min(rect[1], dirty[1]), std::max(rect[2], dirty[2]), std::max(rect[3], dirty[3])};
++        }
++        dirty = bounds;
++        glnvg__setScissor(gl, rect);
++        gl->encoder->setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
++        gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(inBuffer->Handle()), gl->frameBufferPool.samplerFlags());
++        screenSpaceQuad(gl->encoder, *gl->bufferPool, bgfx::getCaps()->originBottomLeft);
++        outBuffer->Submit(*gl->encoder, prog, BGFX_DISCARD_ALL);
++    }
++
+     static void glnvg__compositeClippedFilter(GLNVGcontext* gl, GLNVGcall* call,
+         Babylon::Graphics::FrameBuffer* input, Babylon::Graphics::FrameBuffer* output)
+     {
+@@ -1111,6 +1202,7 @@ namespace
+         gl->encoder->setUniform(gl->u_outerCol, frag->outerCol.rgba);
+         gl->encoder->setUniform(gl->u_sdf, &frag->sdfMin);
+         gl->encoder->setState(gl->state);
++        glnvg__setScissor(gl, glnvg__callBounds(gl, call));
+         gl->encoder->setVertexBuffer(0, vertices.Handle, vertices.StartVertex, FULLSCREEN_TRIANGLE_VERTEX_COUNT);
+         gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(input->Handle()), gl->frameBufferPool.samplerFlags());
+         gl->encoder->setTexture(SECONDARY_TEXTURE_STAGE, gl->s_tex2, gl->texMissing);
+@@ -1125,6 +1217,7 @@ namespace
+             gl->encoder->setUniform(u, value, num);
+         };
+         std::function firstPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *outBuffer) {
++            glnvg__markFirstPass(gl, call, outBuffer);
+ 
+             struct GLNVGpath* paths = &gl->paths[call->pathOffset];
+             int i, npaths = call->pathCount;
+@@ -1200,11 +1293,7 @@ namespace
+             outBuffer->Submit(*gl->encoder, prog, BGFX_DISCARD_ALL);
+         };
+         std::function filterPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *inBuffer, Babylon::Graphics::FrameBuffer *outBuffer) {
+-            gl->encoder->setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+-            gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(inBuffer->Handle()), gl->frameBufferPool.samplerFlags());
+-            bool s_originBottomLeft = bgfx::getCaps()->originBottomLeft;
+-            screenSpaceQuad(gl->encoder, *gl->bufferPool, s_originBottomLeft);
+-            outBuffer->Submit(*gl->encoder, prog, BGFX_DISCARD_ALL);
++            glnvg__filterPass(gl, call, prog, inBuffer, outBuffer);
+         };
+         std::function finalPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *inBuffer, Babylon::Graphics::FrameBuffer *outBuffer) {
+             if (glnvg__needsClipPass(gl, call))
+@@ -1215,6 +1304,7 @@ namespace
+             gl->encoder->setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A
+                 | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA)
+                 | BGFX_STATE_BLEND_EQUATION(BGFX_STATE_BLEND_EQUATION_ADD));
++            glnvg__setScissor(gl, glnvg__callBounds(gl, call));
+             gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(inBuffer->Handle()), gl->frameBufferPool.samplerFlags());
+             bool s_originBottomLeft = bgfx::getCaps()->originBottomLeft;
+             screenSpaceQuad(gl->encoder, *gl->bufferPool, s_originBottomLeft);
+@@ -1232,6 +1322,7 @@ namespace
+             gl->encoder->setUniform(u, value, num);
+         };
+         std::function firstPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *outBuffer) {
++            glnvg__markFirstPass(gl, call, outBuffer);
+             struct GLNVGpath* paths = &gl->paths[call->pathOffset];
+             int i, npaths = call->pathCount;
+ 
+@@ -1266,11 +1357,7 @@ namespace
+             }
+         };
+         std::function filterPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *inBuffer, Babylon::Graphics::FrameBuffer *outBuffer) {
+-            gl->encoder->setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+-            gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(inBuffer->Handle()), gl->frameBufferPool.samplerFlags());
+-            bool s_originBottomLeft = bgfx::getCaps()->originBottomLeft;
+-            screenSpaceQuad(gl->encoder, *gl->bufferPool, s_originBottomLeft);
+-            outBuffer->Submit(*gl->encoder, prog, BGFX_DISCARD_ALL);
++            glnvg__filterPass(gl, call, prog, inBuffer, outBuffer);
+         };
+         std::function finalPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *inBuffer, Babylon::Graphics::FrameBuffer *outBuffer) {
+             if (glnvg__needsClipPass(gl, call))
+@@ -1281,6 +1368,7 @@ namespace
+             gl->encoder->setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A
+                 | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA)
+                 | BGFX_STATE_BLEND_EQUATION(BGFX_STATE_BLEND_EQUATION_ADD));
++            glnvg__setScissor(gl, glnvg__callBounds(gl, call));
+             gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(inBuffer->Handle()), gl->frameBufferPool.samplerFlags());
+             bool s_originBottomLeft = bgfx::getCaps()->originBottomLeft;
+             screenSpaceQuad(gl->encoder, *gl->bufferPool, s_originBottomLeft);
+@@ -1298,6 +1386,7 @@ namespace
+             gl->encoder->setUniform(u, value, num);
+         };
+         std::function firstPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *outBuffer) {
++            glnvg__markFirstPass(gl, call, outBuffer);
+             // Draw Strokes
+             struct GLNVGpath* paths = &gl->paths[call->pathOffset];
+             int npaths = call->pathCount, i;
+@@ -1314,11 +1403,7 @@ namespace
+             }
+         };
+         std::function filterPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *inBuffer, Babylon::Graphics::FrameBuffer *outBuffer) {
+-            gl->encoder->setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+-            gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(inBuffer->Handle()), gl->frameBufferPool.samplerFlags());
+-            bool s_originBottomLeft = bgfx::getCaps()->originBottomLeft;
+-            screenSpaceQuad(gl->encoder, *gl->bufferPool, s_originBottomLeft);
+-            outBuffer->Submit(*gl->encoder, prog, BGFX_DISCARD_ALL);
++            glnvg__filterPass(gl, call, prog, inBuffer, outBuffer);
+         };
+         std::function finalPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *inBuffer, Babylon::Graphics::FrameBuffer *outBuffer) {
+             if (glnvg__needsClipPass(gl, call))
+@@ -1329,6 +1414,7 @@ namespace
+             gl->encoder->setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A
+                 | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA)
+                 | BGFX_STATE_BLEND_EQUATION(BGFX_STATE_BLEND_EQUATION_ADD));
++            glnvg__setScissor(gl, glnvg__callBounds(gl, call));
+             gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(inBuffer->Handle()), gl->frameBufferPool.samplerFlags());
+             bool s_originBottomLeft = bgfx::getCaps()->originBottomLeft;
+             screenSpaceQuad(gl->encoder, *gl->bufferPool, s_originBottomLeft);
+@@ -1348,6 +1434,7 @@ namespace
+                 gl->encoder->setUniform(u, value, num);
+             };
+             std::function firstPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *outBuffer) {
++                glnvg__markFirstPass(gl, call, outBuffer);
+                 nvgRenderSetUniforms(gl, call->uniformOffset, call->image, call->image2);
+                 gl->encoder->setState(gl->state);
+                 gl->encoder->setVertexBuffer(0, gl->vb, gl->vbStart + call->vertexOffset, call->vertexCount);
+@@ -1357,11 +1444,7 @@ namespace
+                 outBuffer->Submit(*gl->encoder, prog, BGFX_DISCARD_ALL);
+             };
+             std::function filterPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *inBuffer, Babylon::Graphics::FrameBuffer *outBuffer) {
+-                gl->encoder->setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+-                gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(inBuffer->Handle()), gl->frameBufferPool.samplerFlags());
+-                bool s_originBottomLeft = bgfx::getCaps()->originBottomLeft;
+-                screenSpaceQuad(gl->encoder, *gl->bufferPool, s_originBottomLeft);
+-                outBuffer->Submit(*gl->encoder, prog, BGFX_DISCARD_ALL);
++                glnvg__filterPass(gl, call, prog, inBuffer, outBuffer);
+ 			};
+             std::function finalPass = [gl, call](bgfx::ProgramHandle prog, Babylon::Graphics::FrameBuffer *inBuffer, Babylon::Graphics::FrameBuffer *outBuffer) {
+                 if (glnvg__needsClipPass(gl, call))
+@@ -1372,6 +1455,7 @@ namespace
+                 gl->encoder->setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A
+                     | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA)
+                     | BGFX_STATE_BLEND_EQUATION(BGFX_STATE_BLEND_EQUATION_ADD));
++                glnvg__setScissor(gl, glnvg__callBounds(gl, call));
+                 gl->encoder->setTexture(PRIMARY_TEXTURE_STAGE, gl->s_tex, bgfx::getTexture(inBuffer->Handle()), gl->frameBufferPool.samplerFlags());
+                 bool s_originBottomLeft = bgfx::getCaps()->originBottomLeft;
+                 screenSpaceQuad(gl->encoder, *gl->bufferPool, s_originBottomLeft);
+diff --git a/Polyfills/Canvas/Source/nanovg/nanovg_babylon.h b/Polyfills/Canvas/Source/nanovg/nanovg_babylon.h
+index c7f2681..5cb9f72 100644
+--- a/Polyfills/Canvas/Source/nanovg/nanovg_babylon.h
++++ b/Polyfills/Canvas/Source/nanovg/nanovg_babylon.h
+@@ -25,11 +25,14 @@ NVGcontext* nvgCreate(int32_t _edgeaa, bx::AllocatorI* _allocator);
+ 
+ NVGcontext* nvgCreate(int32_t _edgeaa);
+ 
++#include <array>
++
+ struct PoolInterface
+ {
+-    std::function<Babylon::Graphics::FrameBuffer*()> acquire;
++    std::function<Babylon::Graphics::FrameBuffer*(bool clear)> acquire;
+     std::function<void(Babylon::Graphics::FrameBuffer*)> release;
+     std::function<uint32_t()> samplerFlags;
++    std::function<std::array<int, 4>&(Babylon::Graphics::FrameBuffer*)> dirtyRect;
+ };
+ 
+ void nvgSetFrameBufferPool(NVGcontext* _ctx, PoolInterface pool);
+diff --git a/Polyfills/Canvas/Source/nanovg/nanovg_filterstack.cpp b/Polyfills/Canvas/Source/nanovg/nanovg_filterstack.cpp
+index 0e5bf7c..794917b 100644
+--- a/Polyfills/Canvas/Source/nanovg/nanovg_filterstack.cpp
++++ b/Polyfills/Canvas/Source/nanovg/nanovg_filterstack.cpp
+@@ -1,3 +1,4 @@
++#include <algorithm>
+ #include "nanovg_filterstack.h"
+ #include <regex>
+ #include <cassert>
+@@ -148,6 +149,19 @@ void nanovg_filterstack::ParseString(const std::string& string)
+     }
+ }
+ 
++int nanovg_filterstack::Extent() const
++{
++    int extent{};
++    for (int index = 0; index < stackElementCount; ++index)
++    {
++        const float sigma = std::min(std::max(stackElements[index].horizontal, stackElements[index].vertical), BLUR_MAX_PX);
++        extent += sigma < GAUSSIAN_BLUR_SIGMA_THRESHOLD
++            ? BLUR_TAPS / 2 + 1
++            : static_cast<int>(BOX_BLUR_PASS_COUNT) * (static_cast<int>(BOX_KERNEL_SCALE * sigma + 0.5f) / 2 + 2);
++    }
++    return extent;
++}
++
+ std::vector<float> nanovg_filterstack::CalculateGaussianKernel(float sigma, int kernelSize)
+ {
+     assert(kernelSize % 2 == 1); // kernel size must be odd
+@@ -188,7 +202,7 @@ void nanovg_filterstack::Render(
+     std::function<void(bgfx::ProgramHandle, Babylon::Graphics::FrameBuffer*, Babylon::Graphics::FrameBuffer*)> filterPass,
+     std::function<void(bgfx::ProgramHandle, Babylon::Graphics::FrameBuffer*, Babylon::Graphics::FrameBuffer*)> finalPass,
+     Babylon::Graphics::FrameBuffer* finalFrameBuffer,
+-    std::function<Babylon::Graphics::FrameBuffer*()> acquire,
++    std::function<Babylon::Graphics::FrameBuffer*(bool clear)> acquire,
+     std::function<void(Babylon::Graphics::FrameBuffer*)> release,
+     bool separateComposite
+ )
+@@ -199,7 +213,9 @@ void nanovg_filterstack::Render(
+         return;
+     }
+ 
+-    Babylon::Graphics::FrameBuffer* prevBuf = acquire();
++    // Only the shape itself blends into its target; every filter pass overwrites the whole buffer, so clearing
++    // those as well would only spend a view each.
++    Babylon::Graphics::FrameBuffer* prevBuf = acquire(true);
+     Babylon::Graphics::FrameBuffer* nextBuf = nullptr;
+     const auto releaseBuffers = gsl::finally([&] {
+         if (prevBuf != nullptr)
+@@ -244,7 +260,7 @@ void nanovg_filterstack::Render(
+                     lastProg = s_gaussBlurProg;
+                     break;
+                 }
+-                nextBuf = acquire();
++                nextBuf = acquire(false);
+                 filterPass(s_gaussBlurProg, prevBuf, nextBuf);
+                 release(prevBuf);
+                 prevBuf = nextBuf;
+@@ -279,7 +295,7 @@ void nanovg_filterstack::Render(
+                     lastProg = s_boxBlurProg;
+                     break;
+                 }
+-                nextBuf = acquire();
++                nextBuf = acquire(false);
+                 filterPass(s_boxBlurProg, prevBuf, nextBuf);
+                 release(prevBuf);
+                 prevBuf = nextBuf;
+diff --git a/Polyfills/Canvas/Source/nanovg/nanovg_filterstack.h b/Polyfills/Canvas/Source/nanovg/nanovg_filterstack.h
+index 9fa7df1..5245374 100644
+--- a/Polyfills/Canvas/Source/nanovg/nanovg_filterstack.h
++++ b/Polyfills/Canvas/Source/nanovg/nanovg_filterstack.h
+@@ -35,11 +35,13 @@ public:
+         std::function<void(bgfx::ProgramHandle firstProg, Babylon::Graphics::FrameBuffer *inBuffer, Babylon::Graphics::FrameBuffer *outBuffer)> filterPass,
+         std::function<void(bgfx::ProgramHandle firstProg, Babylon::Graphics::FrameBuffer* inBuffer, Babylon::Graphics::FrameBuffer* outBuffer)> finalPass,
+         Babylon::Graphics::FrameBuffer* finalFrameBuffer,
+-        std::function<Babylon::Graphics::FrameBuffer*()> acquire,
++        std::function<Babylon::Graphics::FrameBuffer*(bool clear)> acquire,
+         std::function<void(Babylon::Graphics::FrameBuffer*)> release,
+         bool separateComposite = false
+     );
+     bool HasFilters() const { return stackElementCount > 0; }
++    // How far the filters can move a pixel, in pixels.
++    int Extent() const;
+ 
+     void ParseString(const std::string& string);
+     static bool ValidString(const std::string& string);

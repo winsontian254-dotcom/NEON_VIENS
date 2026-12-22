@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- N and V in the game's yellow with a cyan edge; the green bar marks the native test app -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#19F0FF" android:pathData="M27,37 h7 l9,18 v-18 h7 v31 h-7 l-9,-18 v18 h-7 z M52,37 h8 l6,20 l6,-20 h8 l-10,31 h-8 z" />
+    <path android:fillColor="#FFD23D" android:pathData="M29,35 h7 l9,18 v-18 h7 v31 h-7 l-9,-18 v18 h-7 z M54,35 h8 l6,20 l6,-20 h8 l-10,31 h-8 z" />
+    <path android:fillColor="#3DFFA8" android:pathData="M29,72 h51 v3 h-51 z" />
+</vector>
