@@ -1,0 +1,3 @@
+// The font list of the tests inside Babylon Native: what the app ships plus stand-ins for the phone's sans and monospace fonts. ENGFONTS=1: the symbol fonts Chromium used for the English references
+const ship = require('../fonts/fonts.json'), eng = process.env.ENGFONTS;
+module.exports = ship.filter(f => !eng || !f.fallback).concat([{ name: 'sys-sans', generic: 'sans', file: 'LiberationSans-Regular.ttf' }, { name: 'sys-sans-bold', generic: 'sans-bold', file: 'LiberationSans-Bold.ttf' }, { name: 'sys-mono', generic: 'mono', file: 'DejaVuSansMono.ttf' }], eng ? [{ name: 'sys-cjk', fallback: true, file: 'wqy-zenhei.ttc' }, { name: 'sys-sym', fallback: true, file: 'DejaVuSans.ttf' }] : []);

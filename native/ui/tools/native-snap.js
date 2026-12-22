@@ -3,9 +3,8 @@
   const S = globalThis.SNAP, log = (...a) => console.log('[ui] ' + a.join(' ')); try {
     const engine = new BABYLON.NativeEngine(), scene = new BABYLON.Scene(engine); new BABYLON.FreeCamera('c', BABYLON.Vector3.Zero(), scene);
     const get = url => new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open('GET', url); x.responseType = 'arraybuffer'; x.addEventListener('loadend', () => ok(x.response)); x.addEventListener('error', () => no(new Error('cannot load ' + url))); x.send(); });
-    const U = NVUIHost.install({ width: S.w, height: S.h, dpr: S.dpr, coarse: S.mobile }); U.freeze = true; U.noTransitions = true; U.onError = e => log('ERR', e, e.stack); Object.assign(U.caps, S.caps || {}); if (S.flatten) U.flattenOpacity = true;
-    const B = 'app:///Scripts/nv/', F = []; for (const [f, ws, k] of [['Orbitron', [500, 700, 900], 'orbitron'], ['Rajdhani', [400, 500, 600, 700], 'rajdhani'], ['Share Tech Mono', [400], 'sharetechmono']]) for (const w of ws) F.push({ family: f, weight: w, name: k + '-' + w, data: await get(B + k + '-' + w + '.ttf') });
-    F.push({ name: 'sys-sans', generic: 'sans', data: await get(B + 'LiberationSans-Regular.ttf') }, { name: 'sys-sans-bold', generic: 'sans-bold', data: await get(B + 'LiberationSans-Bold.ttf') }, { name: 'sys-mono', generic: 'mono', data: await get(B + 'DejaVuSansMono.ttf') }, { name: 'sys-cjk', fallback: true, data: await get(B + 'wqy-zenhei.ttc') }, { name: 'sys-sym', fallback: true, data: await get(B + 'DejaVuSans.ttf') }); NVUIHost.fonts(F); log('fonts ready');
+    const U = NVUIHost.install({ width: S.w, height: S.h, dpr: S.dpr, coarse: S.mobile }); U.freeze = true; U.noTransitions = true; U.snapCss = true; U.onError = e => log('ERR', e, e.stack); Object.assign(U.caps, S.caps || {}); if (S.flatten) U.flattenOpacity = true;
+    const B = 'app:///Scripts/nv/', F = []; for (const f of S.fonts) F.push(Object.assign({}, f, { data: await get(B + f.file) })); NVUIHost.fonts(F); log('fonts ready');
     let n = 0, busy = false; engine.runRenderLoop(async () => {
       scene.render(); if (++n < 3 || busy) return; busy = true;
       for (const s of S.list) { try {

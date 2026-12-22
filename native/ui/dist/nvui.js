@@ -463,7 +463,7 @@ function cascade(list, inl, par, el, pres) {
   each(d => { if (d.x) return; if (d.vr) { const v = subst(d.v, vars, 0); if (v === null) return; for (const [p, t] of expand(d.n, v.trim())) put(p, t); } else put(d.p, d.v); });
   const s = newStyle(par); s.vars = vars; const pfs = par ? par.fontSize : 16 * NVUI.lz, has = p => wg[p.id] === gen;
   const kwd = (p, v) => v === 'inherit' || ((v === 'unset' || v === 'revert') && p.i) ? (par ? par[p.k] : p.d) : v === 'initial' || v === 'unset' || v === 'revert' || v === '@' ? p.d : undefined;
-  const set = (p, cx) => { const v = wv[p.id]; let r = kwd(p, v); if (r === undefined) { try { r = p.c(v, cx); } catch (e) { r = undefined; } if (r === undefined || (r === null && p.d !== null)) r = p.i && par ? par[p.k] : p.d; if (typeof r === 'number' && r !== r) r = p.d; } s[p.k] = r; };
+  const set = (p, cx) => { const v = wv[p.id]; let r = kwd(p, v); if (r === undefined) { try { r = p.c(v, cx); } catch (e) { r = undefined; } if (r === undefined || (r === null && p.d !== null && p !== P.fill)) r = p.i && par ? par[p.k] : p.d; if (typeof r === 'number' && r !== r) r = p.d; } s[p.k] = r; };
   let z = par ? par._z : NVUI.lz; if (has(P.zoom)) { set(P.zoom, NOCX); if (s.zoom && s.zoom !== 1) { z *= s.zoom; const k = s.zoom; if (par) { s.fontSize *= k; s.letterSpacing *= k; if (typeof s.lineHeight === 'number') s.lineHeight *= k; if (typeof s.textIndent === 'number') s.textIndent *= k; } } } s._z = z;
   const root = doc._rootStyle, cx = { z, fs: s.fontSize, rfs: root ? root.fontSize : 16 * NVUI.lz, vw: win.innerWidth / 100, vh: win.innerHeight / 100, color: s.color, pcolor: par ? par.color : BLACK, pfs: s.zoom !== 1 ? pfs * s.zoom : pfs, pfw: par ? par.fontWeight : 400 };
   if (!par) s.fontSize = cx.fs = 16 * z; if (has(P['font-size'])) set(P['font-size'], cx); cx.fs = s.fontSize; if (has(P.color)) set(P.color, cx); cx.color = s.color;
@@ -709,8 +709,8 @@ class NVComment extends NVNode { constructor(d, s) { super(d, 8); this._d = s; }
 class NVFragment extends NVNode { constructor(d) { super(d, 11); } get nodeName() { return '#document-fragment'; } }
 
 /* what a tree change dirties */
-function inserted(p, n) {
-  if (n.nodeType === 1) { indexIds(n, true); markStyle(n, 2); if (n._t === 'style' || n._t === 'link') doc._sheets = null; } else if (n.nodeType === 3 && n._t === undefined && p._t === 'style') doc._sheets = null;
+function inserted(p, n) {   // markStyle stops at an element that is already marked, because its ancestors have been told; these ancestors are new (a fresh element is born marked, others were marked while detached or hidden)
+  if (n.nodeType === 1) { indexIds(n, true); n._rs = 0; markStyle(n, 2); if (n._t === 'style' || n._t === 'link') doc._sheets = null; } else if (n.nodeType === 3 && n._t === undefined && p._t === 'style') doc._sheets = null;
   siblings(p, n); markTree(p); if (doc._obs.length) note({ type: 'childList', target: p, addedNodes: [n], removedNodes: [] });
 }
 function removed(p, n) { if (n.nodeType === 1) { indexIds(n, false); if (doc._focus && n.contains(doc._focus)) doc._focus = null; if (doc._hoverEl && n.contains(doc._hoverEl)) doc._hoverEl = p.nodeType === 1 ? p : null; if (n._t === 'style') doc._sheets = null; dropBoxes(n); } siblings(p, n); markTree(p); if (doc._obs.length) note({ type: 'childList', target: p, addedNodes: [], removedNodes: [n] }); }
@@ -762,7 +762,7 @@ class NVElement extends NVNode {
     if (n === 'style') { this._at.set('style', v); this.style.cssText = v; return; }
     const was = this._at.get(n); if (was === v) return; this._at.set(n, v);
     if (n === 'id') { if (this._id && doc._ids.get(this._id) === this) doc._ids.delete(this._id); this._id = v; if (this.isConnected) doc._ids.set(v, this); if (was !== undefined) invalidate(this, '#' + was); invalidate(this, '#' + v); }
-    else { invalidate(this, '[' + n); if (n === 'disabled') invalidate(this, ':disabled'); this._attr(n, v); }
+    else { invalidate(this, '[' + n); if (n === 'disabled') invalidate(this, ':disabled'); this._attr(n, v); if (n === 'lang' && this === doc.documentElement) restyleAll(); }
     if (doc._obs.length) note({ type: 'attributes', target: this, attributeName: n, addedNodes: [], removedNodes: [] });
   }
   setAttributeNS(ns, n, v) { this.setAttribute(n, v); } removeAttribute(n) { if (!this._ns) n = n.toLowerCase(); if (n === 'class') { this.setAttribute('class', ''); this._at.delete('class'); return; } if (n === 'style') { this.style.cssText = ''; this._at.delete('style'); return; } if (!this._at.has(n)) return; this._at.delete(n); if (n === 'id') { doc._ids.delete(this._id); this._id = ''; } invalidate(this, '[' + n); this._attr(n, null); }
@@ -913,11 +913,13 @@ function pickWeight(l, w) {   // CSS font matching
   if (w < 400) { const b = l.filter(x => x.w <= w); return b.length ? b[b.length - 1] : best; } const a = l.filter(x => x.w >= w); return a.length ? a[0] : l[l.length - 1];
 }
 const fontCache = new Map();
+/* fallback fonts in order: those for the page's language, those for any, the rest (one Chinese character has different shapes in Simplified and Traditional) */
+const fallbacksFor = () => { const e = doc && doc.documentElement, L = (e && e._at.get('lang')) || '', k = f => !f.lang ? 1 : L.startsWith(f.lang) ? 0 : 2; return fallbacks.map((f, i) => [k(f), i, f]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]); };
 class Font {
   constructor(fam, size, weight, italic) {
     this.size = size; this.faces = []; this.it = italic; this.key = fam + '|' + size + '|' + weight + (italic ? 'i' : '');
     for (let n of split(fam, ',')) { n = n.replace(/^["']|["']$/g, '').toLowerCase(); const l = families.get(n); if (l) { const p = pickWeight(l, weight); this.faces.push({ f: p.f, b: weight >= 600 && p.w < 600 }); } else if (/^(ui-monospace|monospace)$/.test(n) && genericMono) this.faces.push({ f: genericMono, b: weight >= 600 }); else if (/^(sans-serif|system-ui|arial|helvetica)$/.test(n) && genericSans) this.faces.push({ f: weight >= 600 && genericSans.bold ? genericSans.bold : genericSans.f, b: weight >= 600 && !genericSans.bold }); }
-    if (!this.faces.length && genericSans) this.faces.push({ f: genericSans.f, b: weight >= 600 }); for (const f of fallbacks) this.faces.push({ f, b: weight >= 600 });
+    if (!this.faces.length && genericSans) this.faces.push({ f: genericSans.f, b: weight >= 600 }); for (const f of fallbacksFor()) this.faces.push({ f, b: weight >= 600 });
     const p = this.faces[0].f; this.asc = Math.round(p.asc * size); this.desc = Math.round(p.desc * size); this.lh = this.asc + this.desc + Math.round(p.gap * size); this.xh = p.xh * size; this.wc = new Map(); this.runs = new Map();
   }
   faceOf(c) { for (let i = 0; i < this.faces.length; i++) if (this.faces[i].f.glyph(c)) return i; return 0; }
@@ -950,7 +952,7 @@ function segments(t, st, pre) {
     const s = t.slice(i, j); let k = j; while (k < L0 && (t[k] === ' ' || t[k] === '\t')) k++; const ns = k - j; r.push({ s, w: s ? f.shape(s).w + f.shape(s).n * ls : 0, sp: ns * spw, ns, br: 0, e: ns > 0 || brk }); if (k < L0 && t[k] === '\n' && pre) { r[r.length - 1].br = 1; k++; } i = k; }
   if (segCache.size > 3000) segCache.clear(); segCache.set(key, r); return r;
 }
-const transformText = (s, tt) => tt === 'uppercase' ? s.toUpperCase() : tt === 'lowercase' ? s.toLowerCase() : tt === 'capitalize' ? s.replace(/(^|[\s\-(\[])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : s;
+const transformText = (s, tt) => tt === 'uppercase' ? s.toUpperCase() : tt === 'lowercase' ? s.toLowerCase() : tt === 'capitalize' ? s.replace(/(^|[\s\-(\[])([A-Za-z\u00AA-\u02AF\u0370-\u1FFF\u2C00-\uD7FF])/g, (m, a, b) => a + b.toUpperCase()) : s;   // letters by range: the app's V8 has no Unicode property classes
 
 /* ===== 50-boxes.js ===== */
 /* ---- the box tree: one Box per rendered element, kept between layouts ---- */
@@ -1064,7 +1066,7 @@ function layout(b, cw, ch, fw, fh, fit) {
   b.w = w; const iw = Math.max(0, w - ex), ih = dfn(h) ? Math.max(0, h - ey) : NAN; let c = content(b, iw, ih);
   if (dfn(h)) b.h = h; else {
     const nat = c + ey; b.h = clampH(b, nat, ch);
-    if (b.h !== nat && (b.kind === FLEX || b.kind === GRID || b.st.display === 'table-cell')) { b.pend = EMPTY; content(b, iw, b.h - ey); }
+    if (b.h !== nat && (b.kind === FLEX || (b.kind === GRID && b.h > nat) || b.st.display === 'table-cell')) { b.pend = EMPTY; content(b, iw, b.h - ey); }
   }
   if (b.el && b.el._t === 'button' && b.kind === BLOCK && !b.ps) { const sp = b.h - ey - c; if (sp !== 0) shiftKids(b, sp / 2); }
   b.shh = 0;
@@ -1128,7 +1130,7 @@ function layoutInline(b, iw, ih) {
       else if (p.k === 'a') { const c = p.b, va = c.st.verticalAlign, m = c.h + c.mt + c.mb, pv = shiftOf(c.par); let t; if (va === 'top' || va === 'bottom') { late.push(p); continue; } const cb = dfn(c.base2) && (c.st.overflowY === 'visible' || (c.el && c.el._t === 'button') || c.kind === FLEX || c.kind === GRID || c.kind === REPL) ? (c.kind === FLEX || c.kind === GRID || c.kind === REPL ? c.base : c.base2) + c.mt : m; if (va === 'middle') { t = pv - fontOf((c.par || b).st).xh / 2 - m / 2; } else if (typeof va === 'number') t = pv - va - cb; else if (va === 'text-top') t = pv - fontOf(c.par.st).asc; else if (va === 'text-bottom') t = pv + fontOf(c.par.st).desc - m; else t = pv - cb; p.t = t; A = Math.max(A, -t); D = Math.max(D, t + m); }
     }
     for (const p of late) { const m = p.b.h + p.b.mt + p.b.mb; if (m > A + D) { if (p.b.st.verticalAlign === 'top') D = m - A; else A = m - D; } p.t = p.b.st.verticalAlign === 'top' ? -A : D - m; }
-    ln.h = ghost ? 0 : A + D; ln.base = ghost ? 0 : A; ln.w = ln.x - ln.tr;
+    if (ln.tr) for (let k = ln.p.length - 1; k >= 0 && ln.p[k].k === 'c' && !(ln.p[k].w && !ln.p[k].cont); k--) ln.p[k].x -= ln.tr; ln.h = ghost ? 0 : A + D; ln.base = ghost ? 0 : A; ln.w = ln.x - ln.tr;
     const al = st.textAlign, free = iw - ln.w, off = free <= 0 ? 0 : al === 'center' || al === '-webkit-center' ? free / 2 : al === 'right' || al === 'end' ? free : 0;
     ln.y = y; ln.off = off; y += ln.h;
     const start = new Map(); for (const p of ln.p) {
@@ -1169,11 +1171,11 @@ function ellipsis(l, x0, iw, force) {
   for (let i = 0; i < l.p.length; i++) { const p = l.p[i]; if (p.k !== 't') continue; const e = textW('…', p.st) - p.st.letterSpacing; if (p.x + p.w + (p === last && !force ? 0 : e) <= lim && !(force && p === last)) continue; let s = [...p.s]; while (s.length && p.x + textW(s.join(''), p.st) + e > lim) s.pop(); p.s = s.join('').replace(/\s+$/, '') + '…'; p.w = textW(p.s, p.st); for (let j = i + 1; j < l.p.length; j++) if (l.p[j].k === 't') { l.p[j].s = ''; l.p[j].w = 0; } break; }
 }
 function inlineIntrinsic(b) {
-  const items = b.items || (b.items = flatten(b)); let mn = 0, mx = 0, cur = 0, run = 0, tr = 0, utr = 0; const nw = b.st.whiteSpace === 'nowrap' || b.st.whiteSpace === 'pre'; const brk = () => { mn = Math.max(mn, cur); cur = 0; }, nl = () => { brk(); mx = Math.max(mx, run - tr); run = 0; tr = 0; };
+  const items = b.items || (b.items = flatten(b)); let mn = 0, mx = 0, cur = 0, run = 0, tr = 0, ct = 0; const nw = b.st.whiteSpace === 'nowrap' || b.st.whiteSpace === 'pre'; const brk = () => { mn = Math.max(mn, cur); cur = 0; ct = 0; }, nl = () => { cur -= ct; brk(); mx = Math.max(mx, run - tr); run = 0; tr = 0; };
   for (const it of items) {
-    if (it.k === 't') { const bw = it.st.wordBreak === 'break-word' || it.st.overflowWrap === 'anywhere'; for (const s of it.segs) { if (bw) mn = Math.max(mn, s.w / Math.max(1, s.s.length)); else cur += s.w; run += s.w + s.sp; tr = s.sp; if (s.e && !it.nw) brk(); else cur += bw ? 0 : s.sp; if (s.br) nl(); } }
-    else if (it.k === 'o') { edges(it.b, NAN); const w = it.b.ml + it.b.bl + it.b.pl; cur += w; run += w; if (w) tr = 0; } else if (it.k === 'c') { const w = it.b.mr + it.b.br + it.b.pr; cur += w; run += w; if (w) tr = 0; }
-    else if (it.k === 'a') { const m = intrinsic(it.b), e = it.b.ml + it.b.mr; if (!nw) brk(); cur += m[0] + e; run += m[1] + e; tr = 0; if (!nw) brk(); } else if (it.k === 'br') nl(); else if (it.k === 'b') { nl(); const m = intrinsic(it.b), e = it.b.ml + it.b.mr; mn = Math.max(mn, m[0] + e); mx = Math.max(mx, m[1] + e); }
+    if (it.k === 't') { const bw = it.st.wordBreak === 'break-word' || it.st.overflowWrap === 'anywhere'; for (const s of it.segs) { if (bw) mn = Math.max(mn, s.w / Math.max(1, s.s.length)); else cur += s.w; run += s.w + s.sp; tr = s.sp; if (s.e && !it.nw) brk(); else { ct = bw ? 0 : s.sp; cur += ct; } if (s.br) nl(); } }
+    else if (it.k === 'o') { edges(it.b, NAN); const w = it.b.ml + it.b.bl + it.b.pl; cur += w; run += w; if (w) tr = ct = 0; } else if (it.k === 'c') { const w = it.b.mr + it.b.br + it.b.pr; cur += w; run += w; if (w) tr = ct = 0; }
+    else if (it.k === 'a') { const m = intrinsic(it.b), e = it.b.ml + it.b.mr; if (!nw) brk(); cur += m[0] + e; run += m[1] + e; tr = ct = 0; if (!nw) brk(); } else if (it.k === 'br') nl(); else if (it.k === 'b') { nl(); const m = intrinsic(it.b), e = it.b.ml + it.b.mr; mn = Math.max(mn, m[0] + e); mx = Math.max(mx, m[1] + e); }
   }
   nl(); return [mn, mx];
 }
@@ -1419,14 +1421,15 @@ function damageRect(r) {
   D.push([x, y, a, b]); wake();
 }
 const hiddenBox = b => { for (let p = b; p; p = p.par) if (p.st.opacity === 0) return true; return b.st.visibility === 'hidden' && !b.ch.length; };
-function damageBox(b) { if (!b || !b.org && b.par || hiddenBox(b)) return; if (b.w === undefined) return; damageRect(screenRect(b)); }
+/* not laid out yet = no origin box, unless it is positioned against the page itself (absk: laid out as a positioned box) */
+function damageBox(b) { if (!b || !b.org && b.par && !b.absk || hiddenBox(b)) return; if (b.w === undefined) return; damageRect(screenRect(b)); }
 const damageEl = el => { if (el._box) damageBox(el._box); wake(); };
 
 /* paint order: stacking contexts hold their layers sorted by z-index */
 const makesSC = b => { const s = b.st; return s.opacity < 1 || tf(s) || s.filter || s.clipPath || s.maskLayers || s.mixBlendMode !== 'normal' || s.position === 'fixed' || s.position === 'sticky' || s.isolation === 'isolate' || (s.zIndex !== 'auto' && (s.position !== 'static' || (b.par && (b.par.kind === FLEX || b.par.kind === GRID)))) || (s.willChange !== 'auto' && /transform|opacity/.test(s.willChange)); };
 function order() { doc._order = false; const go = (b, sc) => { for (const c of b.ch) { if (c.kind === TEXT || c.kind === BRK) continue; const S = c.anon ? false : makesSC(c), lay = S || (!c.anon && c.st.position !== 'static'); c.layer = lay; c.sc = null; if (lay) { const z = c.st.zIndex === 'auto' || (c.st.position === 'static' && !(b.kind === FLEX || b.kind === GRID)) ? 0 : c.st.zIndex; sc.l.push({ b: c, z }); } if (S) { const n = c.sc = { b: c, l: [] }; go(c, n); fin(n); } else go(c, sc); } }, fin = n => { n.l.forEach((e, i) => { e.i = i; }); n.l.sort((a, b) => a.z - b.z || a.i - b.i); }; const r = doc._rootBox, n = r.sc = { b: r, l: [] }; go(r, n); fin(n); }
 
-let PS = 1; const sn = v => Math.round(v * PS) / PS;   // snap to device pixels
+let PS = 1, SN = 1; const sn = v => Math.round(v * SN) / SN;   // snap to device pixels (NVUI.snapCss: to CSS pixels, as Chromium does while it only emulates a phone's pixel ratio)
 let g = null, cull = null, alpha = 1, curM = [1, 0, 0, 1, 0, 0];
 const pushM = m => { const o = curM; curM = mulM(curM, m); return o; }, popM = o => { curM = o; }, curScale = () => Math.sqrt(Math.abs(curM[0] * curM[3] - curM[1] * curM[2])) || 1;
 const caps = { shadow: true, filter: true, spacing: true };
@@ -1444,13 +1447,13 @@ function rectFill(x, y, w, h) { if (rshape) { g.beginPath(); rrect(...rshape); g
 function pathRect(x, y, w, h) { if (!poly || polyHas(x, y, w, h)) { g.rect(x, y, w, h); return; } const q = cut(poly, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]); if (q.length > 2) trace(q); }
 function paintFrame(ctx) {   // -> number of repainted pixels
   if (doc._order) order(); const D = doc._damage; doc._damage = []; if (!D.length || !doc._rootBox) return 0; let px = 0; doc._ops = 0;
-  const S = PS = NVUI.dpr / NVUI.lz; for (const r of D) { const x = Math.floor(r[0] * S), y = Math.floor(r[1] * S), w = Math.ceil(r[2] * S) - x, h = Math.ceil(r[3] * S) - y; px += w * h; g = ctx; alpha = 1; curM = [S, 0, 0, S, 0, 0]; cull = [x / S, y / S, (x + w) / S, (y + h) / S]; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.clearRect(x, y, w, h); if (S !== 1) g.scale(S, S); poly = null; paintSC(doc._rootBox); g.restore(); } if (ctx.nv) { ctx.end(); while (used.length) pool.push(used.pop()); } return px;
+  const S = PS = NVUI.dpr / NVUI.lz; SN = NVUI.snapCss ? 1 : PS; for (const r of D) { const x = Math.floor(r[0] * S), y = Math.floor(r[1] * S), w = Math.ceil(r[2] * S) - x, h = Math.ceil(r[3] * S) - y; px += w * h; g = ctx; alpha = 1; curM = [S, 0, 0, S, 0, 0]; cull = [x / S, y / S, (x + w) / S, (y + h) / S]; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.clearRect(x, y, w, h); if (S !== 1) g.scale(S, S); poly = null; paintSC(doc._rootBox); g.restore(); } if (ctx.nv) { ctx.end(); while (used.length) pool.push(used.pop()); } return px;
 }
 function paintSC(b) {   // a stacking context: effects, then background, negative layers, flow, layers
   const st = b.st; if (st.opacity === 0) return; const m = matrixOf(b); let C = cull, Z = null; const P0 = poly; if (m) { const v = visualT(b); if (!vis(v)) return; const i = inv(m); if (!i) return; g.save(); g.transform(m[0], m[1], m[2], m[3], m[4], m[5]); Z = pushM(m); cull = mapRect(i, cull); if (poly) { poly = poly.map(p => [i[0] * p[0] + i[2] * p[1] + i[4], i[1] * p[0] + i[3] * p[1] + i[5]]); if (convex(poly) < 0) poly.reverse(); } } else if (!vis(visual(b))) return;
-  let cp = st.clipPath; if (cp && cp.k === 'poly') { let q = cp.pts.map(p => [b.ax + rl(p[0], b.w), b.ay + rl(p[1], b.h)]); const s = convex(q); if (s) { if (s < 0) q.reverse(); poly = poly ? cut(poly, q) : q; cp = null; if (poly.length < 3) { poly = P0; if (m) { popM(Z); g.restore(); } cull = C; return; } } } if (cp) { g.save(); clipShape(b, cp); }
-  const eff = (st.filter && (!g.nv || st.filter.some(f => f[0] === 'blur'))) || st.maskLayers || st.mixBlendMode !== 'normal', A = alpha; if (eff || (st.opacity < 1 && !flat(b))) group(b, () => inner(b)); else { alpha *= st.opacity; inner(b); alpha = A; }
-  if (cp) g.restore(); if (m) { popM(Z); g.restore(); } cull = C; poly = P0;
+  let cp = st.clipPath, bx = null; if (cp && cp.k === 'poly') { let q = cp.pts.map(p => [b.ax + rl(p[0], b.w), b.ay + rl(p[1], b.h)]); const s = convex(q); if (s) { if (s < 0) q.reverse(); poly = poly ? cut(poly, q) : q; cp = null; if (poly.length < 3) { poly = P0; if (m) { popM(Z); g.restore(); } cull = C; return; } bx = clipBounds(b); } } if (cp) { g.save(); clipShape(b, cp); } else if (bx) { g.save(); g.beginPath(); g.rect(bx[0], bx[1], bx[2] - bx[0], bx[3] - bx[1]); g.clip(); }   /* boxes are cut to the polygon, text only to its bounds */
+  const eff = (st.filter && (!g.nv || st.filter.some(f => f[0] === 'blur'))) || st.maskLayers || st.mixBlendMode !== 'normal', A = alpha; if (eff || (st.opacity < 1 && !flat(b))) group(b, () => inner(b)); else { alpha *= st.opacity; if (g.nv && st.filter) boxGlow(b, st.filter); inner(b); alpha = A; }
+  if (cp || bx) g.restore(); if (m) { popM(Z); g.restore(); } cull = C; poly = P0;
 }
 function inner(b) { const L = b.sc ? b.sc.l : EMPTY; let i = 0; decorate(b); for (; i < L.length && L[i].z < 0; i++) layerAt(L[i].b, b); flow(b); for (; i < L.length; i++) layerAt(L[i].b, b); }
 function layerAt(c, scb) {   // a layer painted from its stacking context: apply the clips between the two
@@ -1464,7 +1467,7 @@ function clipBox(b) { const x = b.ax + b.bl, y = b.ay + b.bt, w = b.w - b.bl - b
 function flow(b) {   // everything in normal flow inside b that is not a layer
   const C = cull; if (b.scr) { if (!(b.st.overflowX === 'visible')) { g.save(); clipBox(b); } }
   if (b.kind === REPL) { if (b.st.visibility === 'visible') replaced(b); if (b.scr) g.restore(); cull = C; return; }
-  if (b.lines) inlineContent(b); else for (const c of b.ch) if (c.kind !== TEXT && c.kind !== BRK && !c.layer) { decorate(c); flow(c); }
+  if (b.lines) inlineContent(b); else for (const c of b.ch) if (c.kind !== TEXT && c.kind !== BRK && !c.layer && vis(visual(c))) { decorate(c); flow(c); }
   if (b.scr) g.restore(); cull = C; if (b.st.display === 'list-item' && b.st.listStyleType !== 'none' && b.lines && b.lines[0]) marker(b);
 }
 function inlineContent(b) {
@@ -1484,7 +1487,7 @@ const setA = c => { const a = c.a * alpha; return a; };
 function fill(c) { g.globalAlpha = alpha; g.fillStyle = c.s; doc._ops++; }
 
 function decorate(b) {
-  if (b.kind === INLINE) { if (b.layer) inlineLayer(b); return; } if (b.st.visibility !== 'visible' || b.w <= 0 && !b.st.boxShadow && !b.bt) return; const r = visual(b); if (!vis([r[0], r[1], r[2], r[3]])) return; deco(b, b.ax, b.ay, b.w, b.h, b.st, true, true);
+  if (b.kind === INLINE) { if (b.layer) inlineLayer(b); return; } if (NVUI.overlay && b.el && !b.ps && (b.el._t === 'html' || b.el._t === 'body')) return; /* the 3D view is behind */ if (b.st.visibility !== 'visible' || b.w <= 0 && !b.st.boxShadow && !b.bt) return; const r = visual(b); if (!vis([r[0], r[1], r[2], r[3]])) return; deco(b, b.ax, b.ay, b.w, b.h, b.st, true, true);
 }
 function decoFrag(b, f, blk) { if (b.st.visibility !== 'visible') return; const x = blk.ax + f.x, y = blk.ay + f.y; if (!vis([x - 60, y - 60, x + f.w + 60, y + f.h + 60])) return; const w0 = b.w, h0 = b.h; b.w = f.w; b.h = f.h; deco(b, x, y, f.w, f.h, b.st, f.first, f.last); b.w = w0; b.h = h0; }
 function deco(b, ax, ay, w, h, st, first, last) {
@@ -1529,9 +1532,10 @@ function bgPaint(l, b, x, y, w, h, bd, st) {
   const rx = l.rep[0] !== 'no-repeat', ry = l.rep[1] !== 'no-repeat'; void cur;
   const X0 = Math.max(cx, cull[0]), Y0 = Math.max(cy, cull[1]), X1 = Math.min(cx + cw, cull[2]), Y1 = Math.min(cy + ch, cull[3]); if (X1 <= X0 || Y1 <= Y0) return;
   let i0 = 0, i1 = 0, j0 = 0, j1 = 0; if (rx) { i0 = Math.floor((X0 - ox) / tw); i1 = Math.ceil((X1 - ox) / tw) - 1; } if (ry) { j0 = Math.floor((Y0 - oy) / th); j1 = Math.ceil((Y1 - oy) / th) - 1; } if ((i1 - i0 + 1) * (j1 - j0 + 1) > 4000) return;
-  const single = ox <= cx + .01 && oy <= cy + .01 && ox + tw >= cx + cw - .01 && oy + th >= cy + ch - .01; if (single) { i0 = i1 = j0 = j1 = 0; }
-  if (im.k === 'linear' && !src && !single && im.stops.every(s => s.c && s.c.s === im.stops[0].c.s)) { fill(im.stops[0].c); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const a = Math.max(cx, ox + i * tw), q = Math.max(cy, oy + j * th); rectFill(a, q, Math.min(cx + cw, ox + (i + 1) * tw) - a, Math.min(cy + ch, oy + (j + 1) * th) - q); } return; }
+  const single = ox <= cx + .01 && oy <= cy + .01 && ox + tw >= cx + cw - .01 && oy + th >= cy + ch - .01; const R0 = rshape, round1 = !single && !src && R0 && i0 <= 0 && i1 >= 0 && j0 <= 0 && j1 >= 0 && tw > cw * .8 && th > ch * .8; if (single || round1) { i0 = i1 = j0 = j1 = 0; } else if (R0 && i1 - i0 + j1 - j0 > 0) rshape = null;   /* a rounded box is filled as one shape: one tile (only the border shows its repeats), or square tiles */
+  if (im.k === 'linear' && !src && !single && im.stops.every(s => s.c && s.c.s === im.stops[0].c.s)) { fill(im.stops[0].c); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const a = Math.max(cx, ox + i * tw), q = Math.max(cy, oy + j * th); rectFill(a, q, Math.min(cx + cw, ox + (i + 1) * tw) - a, Math.min(cy + ch, oy + (j + 1) * th) - q); } rshape = R0; return; }
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const tx = ox + i * tw, ty = oy + j * th, a = Math.max(cx, tx), c = Math.max(cy, ty), e = Math.min(cx + cw, tx + tw), f = Math.min(cy + ch, ty + th); if (e <= a || f <= c) continue; if (src) { g.globalAlpha = alpha; g.drawImage(src, (a - tx) / tw * src.width, (c - ty) / th * src.height, (e - a) / tw * src.width, (f - c) / th * src.height, a, c, e - a, f - c); } else gradFill(im, tx, ty, tw, th, a, c, e - a, f - c, b.z); }
+  rshape = R0;
 }
 const bgImgs = new Map(); function bgImage(u) { const e = bgImgs.get(u); if (e) return e.im; const o = { im: null }; bgImgs.set(u, o); host.loadImage(u).then(im => { o.im = im; doc._damage.push([0, 0, doc._vw, doc._vh]); wake(); }, () => { }); return null; }
 function resolveStops(im, len1) {   // -> [[position 0..1 along len1, colour]], monotonous
@@ -1579,6 +1583,8 @@ function repLinear(s, ln, sx, sy, mx, my, x, y, w, h) {
 function conic(im, tx, ty, tw, th, x, y, w, h) { const cx = tx + rl(im.at[0], tw), cy = ty + rl(im.at[1], th), s = resolveStops(im, 1), R = Math.hypot(tw, th), at = t => { if (t <= s[0][0]) return s[0][1]; for (let i = 1; i < s.length; i++) if (t <= s[i][0]) { const d = s[i][0] - s[i - 1][0]; return d > 0 ? lerpC(s[i - 1][1], s[i][1], (t - s[i - 1][0]) / d) : s[i][1]; } return s[s.length - 1][1]; }; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); const N = hard(s) ? 0 : 96, cut = []; if (N) for (let i = 0; i <= N; i++) cut.push(i / N); for (const q of s) cut.push(Math.min(1, Math.max(0, q[0]))); cut.push(0, 1); cut.sort((a, b) => a - b); for (let i = 1; i < cut.length; i++) { if (cut[i] - cut[i - 1] < 1e-6) continue; const c = at((cut[i] + cut[i - 1]) / 2); if (c.a <= 0) continue; const A = (im.from + cut[i - 1] * 360 - 90) * RAD, B = (im.from + cut[i] * 360 - 90) * RAD + (N ? .004 : 0); fill(c); g.beginPath(); g.moveTo(cx, cy); const st = Math.max(1, Math.ceil((B - A) / .4)); for (let k = 0; k <= st; k++) { const t = A + (B - A) * k / st; g.lineTo(cx + Math.cos(t) * R, cy + Math.sin(t) * R); } g.closePath(); g.fill(); } g.restore(); }
 
 /* ---- offscreen groups: opacity, filter, mask, blend ---- */
+/* without filters: a drop-shadow as the soft shadow of the element's own boxes (one draw each); text and pictures get none */
+function boxGlow(b, fl) { for (const f of fl) if (f[0] === 'drop-shadow' && f[3] > 0) for (const c of [b, ...b.ch]) { const q = c.st; if (c.w > 0 && c.h > 0 && q && c.kind !== TEXT && ((q.backgroundColor && q.backgroundColor.a > .05) || q.backgroundImage)) { g.globalAlpha = alpha; g.shadow(c.ax + f[1], c.ay + f[2], c.w, c.h, 0, f[3] * 2.2, f[4], 0, 0, 0, 0, 0); doc._ops++; } } }
 const cssFilter = (f, k) => f.map(x => x[0] === 'blur' ? 'blur(' + x[1] * k + 'px)' : x[0] === 'drop-shadow' ? 'drop-shadow(' + x[1] * k + 'px ' + x[2] * k + 'px ' + x[3] * k + 'px ' + x[4].s + ')' : x[0] === 'hue-rotate' ? 'hue-rotate(' + x[1] + 'deg)' : x[0] + '(' + x[1] + ')').join(' ');
 function offscreen(box, pad, body, after) {   // draws body on its own canvas in device pixels (box: local bounds), lets `after` work on it, then puts it back
   const M = curM.slice(), dv = mapRect(M, box), x0 = Math.floor(dv[0] - pad), y0 = Math.floor(dv[1] - pad), w = Math.ceil(dv[2] + pad) - x0, h = Math.ceil(dv[3] + pad) - y0; if (!(w > 0 && h > 0) || w > 8000 || h > 8000) return;
@@ -1611,7 +1617,7 @@ function text(p, b, l) {
 }
 function decoOf(t) { let out = null; for (let b = t.par; b; b = b.par) { const s = b.st; if (s.textDecorationLine !== 'none' && !b.anon) for (const k of s.textDecorationLine.split(' ')) (out || (out = [])).push([k, s.textDecorationColor, s]); if (b.kind !== INLINE && !b.anon && (isAbs(s) || (b.par && (b.kind !== BLOCK || s.display === 'inline-block')))) break; } return out; }
 function textShadow(s, str, x, y, F, ls, st, w) {
-  if (g.nv && s.b > 0) { const k = curScale(), sg = s.b / 2 * k, sw = F.size * k * (F.faces[0].b ? .16 : .12), a = Math.min(1, .8 * sw / (sw + sg)) * s.c.a; runsAt(F, str, x + s.x, ls, (r, X) => g.glow(r.s, F.faces[r.i].f.name, F.size, X, y + s.y, ls, s.c, a, s.b * k * 1.1)); return; }
+  if (g.nv && s.b > 0) { const k = curScale(), sg = s.b / 2 * k, sw = F.size * k * (F.faces[0].b ? .16 : .12), a = Math.min(1, .5 * sw / (sw + sg)) * s.c.a; runsAt(F, str, x + s.x, ls, (r, X) => g.glow(r.s, F.faces[r.i].f.name, F.size, X, y + s.y, ls, s.c, a, s.b * k * 1.1)); return; }
   if (s.b > 0 && !caps.shadow) { blurText(s, str, x, y, F, ls, st, w); return; } if (s.b <= 0) { g.fillStyle = s.c.s; glyphs(str, x + s.x, y + s.y, F, ls, st); return; }
   g.save(); gCtx = null; const [dx, dy] = caster(s.c, s.b); glyphs(str, x + s.x - dx, y + s.y - dy, F, ls, st); g.restore(); gCtx = null;
 }
@@ -1754,7 +1760,7 @@ class Rec {
   shadow(X, Y, W, H, r, f, c, x, y, w, h, hr) { this.mode(); this.w(OP.Shadow, X, Y, W, H, r, f, c.r / 255, c.g / 255, c.b / 255, c.a, x, y, w, h, hr); }
   inset(x, y, w, h, r, X, Y, W, H, f, c) { this.mode(); this.w(OP.InsetShadow, x, y, w, h, r, X, Y, W, H, f, c.r / 255, c.g / 255, c.b / 255, c.a); }
   drawImage(im, ...a) { const o = im._c || im, W = im.width, H = im.height; if (o.getContext && !im._c) { const r = o.getContext('2d'); if (r && r.flush && !this.om.has(o)) r.flush(); } const v = a.length === 2 ? [0, 0, W, H, a[0], a[1], W, H] : a.length === 4 ? [0, 0, W, H, ...a] : a; this.mode(); const bl = /blur\(([\d.]+)px\)/.exec(this.filter || ''); if (bl) this.w(OP.Blur, +bl[1]); this.w(OP.Image, this.obj(o), ...v, 1); if (bl) this.w1(OP.NoBlur); }
-  end(flushNow) { if (this.n) { host.play(this.cv, this.b, this.n, this.strs, this.objs); if (flushNow && this.real.flush) this.real.flush(); } this.n = 0; if (this.strs.length > 3000) { this.sm.clear(); } if (this.strs.length) { this.strs = []; this.sm.clear(); } this.objs = []; this.om.clear(); this.st.length = 0; this.reset(); }
+  end(flushNow) { if (this.n) { const t = nowMs(); host.play(this.cv, this.b, this.n, this.strs, this.objs); if (flushNow && this.real.flush) this.real.flush(); NVUI.stats.play += nowMs() - t; NVUI.stats.list += this.n; } this.n = 0; if (this.strs.length > 3000) { this.sm.clear(); } if (this.strs.length) { this.strs = []; this.sm.clear(); } this.objs = []; this.om.clear(); this.st.length = 0; this.reset(); }
 }
 
 /* ===== 70-input.js ===== */
@@ -1859,20 +1865,22 @@ function flush() {   // styles -> boxes -> layout, until nothing is dirty
 function frame1(t, ctx) {
   const s = NVUI.stats, a = nowMs(); doc._now = NVUI.clock ? NVUI.clock() / 1000 : (t === undefined ? a : t) / 1000; const q = rafQ; rafQ = []; for (const r of q) if (r) { try { r.f(t === undefined ? a : t); } catch (e) { reportError(e); } }
   stepFling(); if (doc._anims.size) stepAnims(); const f = doc._focus; if (isText(f) && ((doc._now * 2 | 0) !== doc._blink)) { doc._blink = doc._now * 2 | 0; damageEl(f); } const b = nowMs(); flush(); const c = nowMs(); let px = 0; for (const cv of doc._canv) if (cv._box && NVUI.canvasDamage !== false && cv.isConnected) damageBox(cv._box);
-  NVUI.dirty = doc._anims.size > 0 || rafQ.length > 0 || !!fling; if (doc._damage.length && ctx) px = paintFrame(ctx); const d = nowMs(); s.js = b - a; s.layout = c - b; s.paint = d - c; s.px = px; s.ops = px ? doc._ops : 0; s.styles = doc._ns; s.boxes = doc._nl; doc._ns = doc._nl = 0; s.frames++; return px > 0;
+  s.play = 0; s.list = 0; NVUI.dirty = doc._anims.size > 0 || rafQ.length > 0 || !!fling; if (doc._damage.length && ctx) px = paintFrame(ctx); const d = nowMs(); s.js = b - a; s.layout = c - b; s.paint = d - c; s.px = px; s.ops = px ? doc._ops : 0; s.styles = doc._ns; s.boxes = doc._nl; doc._ns = doc._nl = 0; s.frames++; return px > 0;
 }
 let rafQ = [], rafN = 1;
 
 class NVBlob { constructor(parts, o) { this._p = parts || []; this.type = o && o.type || ''; } get size() { return this._p.reduce((a, p) => a + (p.length || p.byteLength || p.size || 0), 0); } text() { return Promise.resolve(this._p.map(p => p instanceof NVBlob ? p._p.join('') : String(p)).join('')); } }
 /* layout runs in CSS pixels (lz = 1) and the picture is scaled to device pixels; lz = dpr would lay out in device pixels instead */
+/* other fonts for the same styles: measure and lay out everything again */
+function restyleAll() { fontCache.clear(); styleCache = new WeakMap(); doc._relayoutAll = true; if (doc.documentElement) markStyle(doc.documentElement, 2); doc._damage = [[0, 0, doc._vw, doc._vh]]; wake(); }
 function resize(w, h, dpr) { NVUI.dpr = dpr || NVUI.dpr; NVUI.lz = NVUI.deviceLayout ? NVUI.dpr : 1; win.innerWidth = w; win.innerHeight = h; win.outerWidth = w; win.outerHeight = h; try { win.devicePixelRatio = NVUI.dpr; } catch (e) { } doc._vw = w * NVUI.lz; doc._vh = h * NVUI.lz; if (win.visualViewport) { win.visualViewport.width = w; win.visualViewport.height = h; } doc._sheets = null; styleCache = new WeakMap(); doc._relayoutAll = true; const e = doc.documentElement; if (e) markStyle(e, 2); doc._damage = [[0, 0, doc._vw, doc._vh]]; fontCache.clear(); for (const m of mqls) { const v = m.matches; if (v !== m._was) { m._was = v; fire(m, Object.assign(new NVEvent('change'), { matches: v, media: m.media })); } } if (NVUI.ready) fire(win, new NVEvent('resize')); wake(); }
 const mqls = [];
 
 const NVUI = {
-  dpr: 1, lz: 1, deviceLayout: false, coarse: false, reducedMotion: false, freeze: false, dirty: true, ready: false, flattenOpacity: false, onError: null, clock: null, canvasDamage: true, stats: { js: 0, layout: 0, paint: 0, px: 0, ops: 0, frames: 0 }, caps,
+  overlay: false, dpr: 1, lz: 1, deviceLayout: false, coarse: false, reducedMotion: false, freeze: false, dirty: true, ready: false, flattenOpacity: false, onError: null, clock: null, canvasDamage: true, stats: { js: 0, layout: 0, paint: 0, play: 0, list: 0, px: 0, ops: 0, frames: 0 }, caps,
   recorder: cv => new Rec(cv), get document() { return doc; }, get window() { return win; }, flush, frame: frame1, resize, pointer, wheel, key: keyEvent, insertText, hitTest, addFace, Face, HostFace, damageAll() { doc._damage = [[0, 0, doc._vw, doc._vh]]; wake(); },
   /* fonts: [{ family, weight, data }], fallback: [{ name, data | host face options }] */
-  fonts(list) { for (const f of list) { const face = f.data ? new Face(f.name || f.family + '-' + (f.weight || 400), f.data, f) : new HostFace(f.name || f.family, f); if (f.generic === 'sans') genericSans = { f: face, bold: genericSans && genericSans.bold }; else if (f.generic === 'sans-bold') genericSans = Object.assign(genericSans || {}, { bold: face }); else if (f.generic === 'mono') genericMono = face; if (f.fallback) fallbacks.push(face); else if (f.family) addFace(f.family, f.weight || 400, face); } fontCache.clear(); },
+  fonts(list) { for (const f of list) { const face = f.data ? new Face(f.name || f.family + '-' + (f.weight || 400), f.data, f) : new HostFace(f.name || f.family, f); if (f.generic === 'sans') genericSans = { f: face, bold: genericSans && genericSans.bold }; else if (f.generic === 'sans-bold') genericSans = Object.assign(genericSans || {}, { bold: face }); else if (f.generic === 'mono') genericMono = face; if (f.fallback) { face.lang = f.lang || ''; fallbacks.push(face); } else if (f.family) addFace(f.family, f.weight || 400, face); } fontCache.clear(); },
   /* install window / document into the global object. o: { width, height, dpr, host, coarse, userAgent, language, hash, html } */
   install(o) {
     host = o.host; NVUI.coarse = !!o.coarse; win = G0; const put = (k, v, force) => { if (force || !(k in G0) || G0[k] === undefined) { try { Object.defineProperty(G0, k, { value: v, writable: true, configurable: true, enumerable: true }); } catch (e) { try { G0[k] = v; } catch (e2) { } } } };

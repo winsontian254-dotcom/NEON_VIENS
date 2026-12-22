@@ -64,8 +64,8 @@ class NVComment extends NVNode { constructor(d, s) { super(d, 8); this._d = s; }
 class NVFragment extends NVNode { constructor(d) { super(d, 11); } get nodeName() { return '#document-fragment'; } }
 
 /* what a tree change dirties */
-function inserted(p, n) {
-  if (n.nodeType === 1) { indexIds(n, true); markStyle(n, 2); if (n._t === 'style' || n._t === 'link') doc._sheets = null; } else if (n.nodeType === 3 && n._t === undefined && p._t === 'style') doc._sheets = null;
+function inserted(p, n) {   // markStyle stops at an element that is already marked, because its ancestors have been told; these ancestors are new (a fresh element is born marked, others were marked while detached or hidden)
+  if (n.nodeType === 1) { indexIds(n, true); n._rs = 0; markStyle(n, 2); if (n._t === 'style' || n._t === 'link') doc._sheets = null; } else if (n.nodeType === 3 && n._t === undefined && p._t === 'style') doc._sheets = null;
   siblings(p, n); markTree(p); if (doc._obs.length) note({ type: 'childList', target: p, addedNodes: [n], removedNodes: [] });
 }
 function removed(p, n) { if (n.nodeType === 1) { indexIds(n, false); if (doc._focus && n.contains(doc._focus)) doc._focus = null; if (doc._hoverEl && n.contains(doc._hoverEl)) doc._hoverEl = p.nodeType === 1 ? p : null; if (n._t === 'style') doc._sheets = null; dropBoxes(n); } siblings(p, n); markTree(p); if (doc._obs.length) note({ type: 'childList', target: p, addedNodes: [], removedNodes: [n] }); }
@@ -117,7 +117,7 @@ class NVElement extends NVNode {
     if (n === 'style') { this._at.set('style', v); this.style.cssText = v; return; }
     const was = this._at.get(n); if (was === v) return; this._at.set(n, v);
     if (n === 'id') { if (this._id && doc._ids.get(this._id) === this) doc._ids.delete(this._id); this._id = v; if (this.isConnected) doc._ids.set(v, this); if (was !== undefined) invalidate(this, '#' + was); invalidate(this, '#' + v); }
-    else { invalidate(this, '[' + n); if (n === 'disabled') invalidate(this, ':disabled'); this._attr(n, v); }
+    else { invalidate(this, '[' + n); if (n === 'disabled') invalidate(this, ':disabled'); this._attr(n, v); if (n === 'lang' && this === doc.documentElement) restyleAll(); }
     if (doc._obs.length) note({ type: 'attributes', target: this, attributeName: n, addedNodes: [], removedNodes: [] });
   }
   setAttributeNS(ns, n, v) { this.setAttribute(n, v); } removeAttribute(n) { if (!this._ns) n = n.toLowerCase(); if (n === 'class') { this.setAttribute('class', ''); this._at.delete('class'); return; } if (n === 'style') { this.style.cssText = ''; this._at.delete('style'); return; } if (!this._at.has(n)) return; this._at.delete(n); if (n === 'id') { doc._ids.delete(this._id); this._id = ''; } invalidate(this, '[' + n); this._attr(n, null); }

@@ -47,7 +47,7 @@ function layout(b, cw, ch, fw, fh, fit) {
   b.w = w; const iw = Math.max(0, w - ex), ih = dfn(h) ? Math.max(0, h - ey) : NAN; let c = content(b, iw, ih);
   if (dfn(h)) b.h = h; else {
     const nat = c + ey; b.h = clampH(b, nat, ch);
-    if (b.h !== nat && (b.kind === FLEX || b.kind === GRID || b.st.display === 'table-cell')) { b.pend = EMPTY; content(b, iw, b.h - ey); }
+    if (b.h !== nat && (b.kind === FLEX || (b.kind === GRID && b.h > nat) || b.st.display === 'table-cell')) { b.pend = EMPTY; content(b, iw, b.h - ey); }
   }
   if (b.el && b.el._t === 'button' && b.kind === BLOCK && !b.ps) { const sp = b.h - ey - c; if (sp !== 0) shiftKids(b, sp / 2); }
   b.shh = 0;
@@ -111,7 +111,7 @@ function layoutInline(b, iw, ih) {
       else if (p.k === 'a') { const c = p.b, va = c.st.verticalAlign, m = c.h + c.mt + c.mb, pv = shiftOf(c.par); let t; if (va === 'top' || va === 'bottom') { late.push(p); continue; } const cb = dfn(c.base2) && (c.st.overflowY === 'visible' || (c.el && c.el._t === 'button') || c.kind === FLEX || c.kind === GRID || c.kind === REPL) ? (c.kind === FLEX || c.kind === GRID || c.kind === REPL ? c.base : c.base2) + c.mt : m; if (va === 'middle') { t = pv - fontOf((c.par || b).st).xh / 2 - m / 2; } else if (typeof va === 'number') t = pv - va - cb; else if (va === 'text-top') t = pv - fontOf(c.par.st).asc; else if (va === 'text-bottom') t = pv + fontOf(c.par.st).desc - m; else t = pv - cb; p.t = t; A = Math.max(A, -t); D = Math.max(D, t + m); }
     }
     for (const p of late) { const m = p.b.h + p.b.mt + p.b.mb; if (m > A + D) { if (p.b.st.verticalAlign === 'top') D = m - A; else A = m - D; } p.t = p.b.st.verticalAlign === 'top' ? -A : D - m; }
-    ln.h = ghost ? 0 : A + D; ln.base = ghost ? 0 : A; ln.w = ln.x - ln.tr;
+    if (ln.tr) for (let k = ln.p.length - 1; k >= 0 && ln.p[k].k === 'c' && !(ln.p[k].w && !ln.p[k].cont); k--) ln.p[k].x -= ln.tr; ln.h = ghost ? 0 : A + D; ln.base = ghost ? 0 : A; ln.w = ln.x - ln.tr;
     const al = st.textAlign, free = iw - ln.w, off = free <= 0 ? 0 : al === 'center' || al === '-webkit-center' ? free / 2 : al === 'right' || al === 'end' ? free : 0;
     ln.y = y; ln.off = off; y += ln.h;
     const start = new Map(); for (const p of ln.p) {
@@ -152,11 +152,11 @@ function ellipsis(l, x0, iw, force) {
   for (let i = 0; i < l.p.length; i++) { const p = l.p[i]; if (p.k !== 't') continue; const e = textW('…', p.st) - p.st.letterSpacing; if (p.x + p.w + (p === last && !force ? 0 : e) <= lim && !(force && p === last)) continue; let s = [...p.s]; while (s.length && p.x + textW(s.join(''), p.st) + e > lim) s.pop(); p.s = s.join('').replace(/\s+$/, '') + '…'; p.w = textW(p.s, p.st); for (let j = i + 1; j < l.p.length; j++) if (l.p[j].k === 't') { l.p[j].s = ''; l.p[j].w = 0; } break; }
 }
 function inlineIntrinsic(b) {
-  const items = b.items || (b.items = flatten(b)); let mn = 0, mx = 0, cur = 0, run = 0, tr = 0, utr = 0; const nw = b.st.whiteSpace === 'nowrap' || b.st.whiteSpace === 'pre'; const brk = () => { mn = Math.max(mn, cur); cur = 0; }, nl = () => { brk(); mx = Math.max(mx, run - tr); run = 0; tr = 0; };
+  const items = b.items || (b.items = flatten(b)); let mn = 0, mx = 0, cur = 0, run = 0, tr = 0, ct = 0; const nw = b.st.whiteSpace === 'nowrap' || b.st.whiteSpace === 'pre'; const brk = () => { mn = Math.max(mn, cur); cur = 0; ct = 0; }, nl = () => { cur -= ct; brk(); mx = Math.max(mx, run - tr); run = 0; tr = 0; };
   for (const it of items) {
-    if (it.k === 't') { const bw = it.st.wordBreak === 'break-word' || it.st.overflowWrap === 'anywhere'; for (const s of it.segs) { if (bw) mn = Math.max(mn, s.w / Math.max(1, s.s.length)); else cur += s.w; run += s.w + s.sp; tr = s.sp; if (s.e && !it.nw) brk(); else cur += bw ? 0 : s.sp; if (s.br) nl(); } }
-    else if (it.k === 'o') { edges(it.b, NAN); const w = it.b.ml + it.b.bl + it.b.pl; cur += w; run += w; if (w) tr = 0; } else if (it.k === 'c') { const w = it.b.mr + it.b.br + it.b.pr; cur += w; run += w; if (w) tr = 0; }
-    else if (it.k === 'a') { const m = intrinsic(it.b), e = it.b.ml + it.b.mr; if (!nw) brk(); cur += m[0] + e; run += m[1] + e; tr = 0; if (!nw) brk(); } else if (it.k === 'br') nl(); else if (it.k === 'b') { nl(); const m = intrinsic(it.b), e = it.b.ml + it.b.mr; mn = Math.max(mn, m[0] + e); mx = Math.max(mx, m[1] + e); }
+    if (it.k === 't') { const bw = it.st.wordBreak === 'break-word' || it.st.overflowWrap === 'anywhere'; for (const s of it.segs) { if (bw) mn = Math.max(mn, s.w / Math.max(1, s.s.length)); else cur += s.w; run += s.w + s.sp; tr = s.sp; if (s.e && !it.nw) brk(); else { ct = bw ? 0 : s.sp; cur += ct; } if (s.br) nl(); } }
+    else if (it.k === 'o') { edges(it.b, NAN); const w = it.b.ml + it.b.bl + it.b.pl; cur += w; run += w; if (w) tr = ct = 0; } else if (it.k === 'c') { const w = it.b.mr + it.b.br + it.b.pr; cur += w; run += w; if (w) tr = ct = 0; }
+    else if (it.k === 'a') { const m = intrinsic(it.b), e = it.b.ml + it.b.mr; if (!nw) brk(); cur += m[0] + e; run += m[1] + e; tr = ct = 0; if (!nw) brk(); } else if (it.k === 'br') nl(); else if (it.k === 'b') { nl(); const m = intrinsic(it.b), e = it.b.ml + it.b.mr; mn = Math.max(mn, m[0] + e); mx = Math.max(mx, m[1] + e); }
   }
   nl(); return [mn, mx];
 }

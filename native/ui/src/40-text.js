@@ -45,11 +45,13 @@ function pickWeight(l, w) {   // CSS font matching
   if (w < 400) { const b = l.filter(x => x.w <= w); return b.length ? b[b.length - 1] : best; } const a = l.filter(x => x.w >= w); return a.length ? a[0] : l[l.length - 1];
 }
 const fontCache = new Map();
+/* fallback fonts in order: those for the page's language, those for any, the rest (one Chinese character has different shapes in Simplified and Traditional) */
+const fallbacksFor = () => { const e = doc && doc.documentElement, L = (e && e._at.get('lang')) || '', k = f => !f.lang ? 1 : L.startsWith(f.lang) ? 0 : 2; return fallbacks.map((f, i) => [k(f), i, f]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]); };
 class Font {
   constructor(fam, size, weight, italic) {
     this.size = size; this.faces = []; this.it = italic; this.key = fam + '|' + size + '|' + weight + (italic ? 'i' : '');
     for (let n of split(fam, ',')) { n = n.replace(/^["']|["']$/g, '').toLowerCase(); const l = families.get(n); if (l) { const p = pickWeight(l, weight); this.faces.push({ f: p.f, b: weight >= 600 && p.w < 600 }); } else if (/^(ui-monospace|monospace)$/.test(n) && genericMono) this.faces.push({ f: genericMono, b: weight >= 600 }); else if (/^(sans-serif|system-ui|arial|helvetica)$/.test(n) && genericSans) this.faces.push({ f: weight >= 600 && genericSans.bold ? genericSans.bold : genericSans.f, b: weight >= 600 && !genericSans.bold }); }
-    if (!this.faces.length && genericSans) this.faces.push({ f: genericSans.f, b: weight >= 600 }); for (const f of fallbacks) this.faces.push({ f, b: weight >= 600 });
+    if (!this.faces.length && genericSans) this.faces.push({ f: genericSans.f, b: weight >= 600 }); for (const f of fallbacksFor()) this.faces.push({ f, b: weight >= 600 });
     const p = this.faces[0].f; this.asc = Math.round(p.asc * size); this.desc = Math.round(p.desc * size); this.lh = this.asc + this.desc + Math.round(p.gap * size); this.xh = p.xh * size; this.wc = new Map(); this.runs = new Map();
   }
   faceOf(c) { for (let i = 0; i < this.faces.length; i++) if (this.faces[i].f.glyph(c)) return i; return 0; }
@@ -82,4 +84,4 @@ function segments(t, st, pre) {
     const s = t.slice(i, j); let k = j; while (k < L0 && (t[k] === ' ' || t[k] === '\t')) k++; const ns = k - j; r.push({ s, w: s ? f.shape(s).w + f.shape(s).n * ls : 0, sp: ns * spw, ns, br: 0, e: ns > 0 || brk }); if (k < L0 && t[k] === '\n' && pre) { r[r.length - 1].br = 1; k++; } i = k; }
   if (segCache.size > 3000) segCache.clear(); segCache.set(key, r); return r;
 }
-const transformText = (s, tt) => tt === 'uppercase' ? s.toUpperCase() : tt === 'lowercase' ? s.toLowerCase() : tt === 'capitalize' ? s.replace(/(^|[\s\-(\[])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : s;
+const transformText = (s, tt) => tt === 'uppercase' ? s.toUpperCase() : tt === 'lowercase' ? s.toLowerCase() : tt === 'capitalize' ? s.replace(/(^|[\s\-(\[])([A-Za-z\u00AA-\u02AF\u0370-\u1FFF\u2C00-\uD7FF])/g, (m, a, b) => a + b.toUpperCase()) : s;   // letters by range: the app's V8 has no Unicode property classes

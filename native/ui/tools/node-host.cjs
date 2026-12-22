@@ -2,16 +2,15 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const MOD = process.env.UIMOD || '/tmp/claude-0/s/137799033243/scratchpad/native/ui/npm/node_modules';
 const cv = require(path.join(MOD, '@napi-rs/canvas')), F = path.join(__dirname, '../fonts');
-const FACES = [['Orbitron', [500, 700, 900], 'orbitron'], ['Rajdhani', [400, 500, 600, 700], 'rajdhani'], ['Share Tech Mono', [400], 'sharetechmono']];
 let regd = false;
 exports.canvas = cv;
 exports.fonts = () => {
-  const l = []; for (const [f, ws, k] of FACES) for (const w of ws) { const name = k + '-' + w, data = fs.readFileSync(path.join(F, name + '.ttf')); if (!regd) cv.GlobalFonts.register(data, name); l.push({ family: f, weight: w, name, data }); }
-  // stand-ins on this machine for the phone's own fonts
+  const l = JSON.parse(fs.readFileSync(path.join(F, 'fonts.json'))).filter(f => !f.fallback || process.env.APPFONTS).map(f => Object.assign(f, { data: fs.readFileSync(path.join(F, f.file)) })); if (!regd) for (const f of l) cv.GlobalFonts.register(f.data, f.name);
+  // stand-ins on this machine for the phone's own fonts. APPFONTS=1: the fallback fonts the app ships; else those Chromium used for the English references
   const sys = (file, name, o) => { if (!fs.existsSync(file)) return; if (!regd) cv.GlobalFonts.registerFromPath(file, name); l.push(Object.assign({ name, data: fs.readFileSync(file) }, o)); };
   sys('/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf', 'sys-sans', { generic: 'sans' }); sys('/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf', 'sys-sans-bold', { generic: 'sans-bold' });
   sys('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf', 'sys-mono', { generic: 'mono' });
-  for (const [f, n] of (process.env.FALLBACK || '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc=sys-cjk,/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf=sys-sym').split(',').map(x => x.split('='))) sys(f, n, { fallback: true });
+  if (!process.env.APPFONTS) for (const [f, n] of (process.env.FALLBACK || '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc=sys-cjk,/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf=sys-sym').split(',').map(x => x.split('='))) sys(f, n, { fallback: true });
   regd = true; return l;
 };
 /* a 2D context that only counts calls: what is left is the cost of our own JavaScript */

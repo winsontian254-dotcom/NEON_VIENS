@@ -1,0 +1,13 @@
+[
+  { "file": "orbitron-500.ttf", "name": "orbitron-500", "family": "Orbitron", "weight": 500 },
+  { "file": "orbitron-700.ttf", "name": "orbitron-700", "family": "Orbitron", "weight": 700 },
+  { "file": "orbitron-900.ttf", "name": "orbitron-900", "family": "Orbitron", "weight": 900 },
+  { "file": "rajdhani-400.ttf", "name": "rajdhani-400", "family": "Rajdhani", "weight": 400 },
+  { "file": "rajdhani-500.ttf", "name": "rajdhani-500", "family": "Rajdhani", "weight": 500 },
+  { "file": "rajdhani-600.ttf", "name": "rajdhani-600", "family": "Rajdhani", "weight": 600 },
+  { "file": "rajdhani-700.ttf", "name": "rajdhani-700", "family": "Rajdhani", "weight": 700 },
+  { "file": "sharetechmono-400.ttf", "name": "sharetechmono-400", "family": "Share Tech Mono", "weight": 400 },
+  { "file": "notosans-sc.ttf", "name": "notosans-sc", "fallback": true, "lang": "zh-Hans" },
+  { "file": "notosans-tc.ttf", "name": "notosans-tc", "fallback": true, "lang": "zh-Hant" },
+  { "file": "notosans-symbols.ttf", "name": "notosans-symbols", "fallback": true }
+]

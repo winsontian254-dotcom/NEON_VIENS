@@ -47,7 +47,7 @@ namespace Babylon::Polyfills::Internal
         };
         std::unordered_map<NVGcontext*, PerContext> g_contexts;
 
-        constexpr float SdfPadding = 32.f, SdfEdge = 128.f;
+        constexpr float SdfPadding = 24.f, SdfEdge = 128.f; // FONS_SDF_PADDING and FONS_SDF_EDGE
 
         // The same choice of glyph size as nanovg.cpp makes for its signed distance atlas.
         float SdfFontSize(float devicePixels)
@@ -73,6 +73,7 @@ namespace Babylon::Polyfills::Internal
             nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_BASELINE);
             nvgTextLetterSpacing(vg, spacing); // nanovg.cpp turns this into atlas units
             const float pixel = SdfEdge / SdfPadding * SdfFontSize(size * scale) / (size * scale) / 255.f;
+            if (grow > 0.f && grow + soft * 0.5f > 0.49f / pixel) { const float k = 0.49f / pixel / (grow + soft * 0.5f); grow *= k; soft *= k; } // a glow wider than the field's border would end in a square
             NVGpaint paint = nvgLinearGradient(vg, 0.f, 0.f, 1.f, 0.f, color, color);
             paint.sdfMin = std::max(0.02f, 0.5f - grow * pixel);
             paint.sdfMax = 2.f;

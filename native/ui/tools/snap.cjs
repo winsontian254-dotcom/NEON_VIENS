@@ -3,11 +3,12 @@
 const fs = require('fs'), path = require('path'), H = require('./node-host.cjs'), cv = H.canvas, TMP = process.env.UITMP || '/tmp/claude-0/s/137799033243/scratchpad/native/ui', REF = path.join(TMP, 'ref'), OUT = path.join(TMP, 'out'); fs.mkdirSync(OUT, { recursive: true });
 const args = process.argv.slice(2), side = args.includes('--side'), lim = +(args.find(a => /^--n=/.test(a)) || '--n=12').slice(4), names = args.filter(a => a[0] !== '-');
 exports.render = async name => {
-  const s = JSON.parse(fs.readFileSync(path.join(REF, name + '.json'), 'utf8')), pg = H.page(), { UI, canvas, ctx } = H.boot({ width: s.w, height: s.h, dpr: s.dpr, coarse: s.mobile }); UI.freeze = true; UI.noTransitions = true; const errs = []; UI.onError = e => errs.push(e);
+  const s = JSON.parse(fs.readFileSync(path.join(REF, name + '.json'), 'utf8')), pg = H.page(), { UI, canvas, ctx } = H.boot({ width: s.w, height: s.h, dpr: s.dpr, coarse: s.mobile }); UI.freeze = true; UI.noTransitions = true; UI.snapCss = !process.env.DEVSNAP; const errs = []; UI.onError = e => errs.push(e);
   UI.load(pg.css, undefined); const d = UI.document; for (const [k, v] of s.htmlAttrs) d.documentElement.setAttribute(k, v); d.body.className = s.bodyClass; if (s.bodyStyle) d.body.setAttribute('style', s.bodyStyle);
   d.head.appendChild(Object.assign(d.createElement('style'), { textContent: '#rc{visibility:hidden!important}#fade,#fps{display:none!important}' })); d.body.innerHTML = s.html;
   for (const e of d.querySelectorAll('[data-snapcv]')) { const u = s.canv[e.getAttribute('data-snapcv')]; const w = +e.getAttribute('width') || 300, h = +e.getAttribute('height') || 150; if (u) { e.width = w; e.height = h; e.getContext('2d').drawImage(await cv.loadImage(Buffer.from(u.slice(u.indexOf(',') + 1), 'base64')), 0, 0); } }
   for (const e of d.querySelectorAll('[data-snapval]')) if (e.tagName !== 'SELECT') e.value = e.getAttribute('data-snapval');
+  if (/^auth/.test(name)) d.querySelector('.modal input').focus();   // a snapshot does not carry the focus
   const t0 = performance.now(); UI.flush(); const t1 = performance.now(); UI.frame(1000, null); for (const e of d.querySelectorAll('[data-snapscroll]')) e.scrollTop = +e.getAttribute('data-snapscroll'); const c = canvas.getContext('2d'); UI.damageAll(); UI.frame(2000, c); const st = Object.assign({}, UI.stats); UI.damageAll(); UI.frame(3000, c);
   return { s, UI, d, canvas, errs, first: t1 - t0, stats: UI.stats, st0: st, ctx };
 };

@@ -35,14 +35,15 @@ function damageRect(r) {
   D.push([x, y, a, b]); wake();
 }
 const hiddenBox = b => { for (let p = b; p; p = p.par) if (p.st.opacity === 0) return true; return b.st.visibility === 'hidden' && !b.ch.length; };
-function damageBox(b) { if (!b || !b.org && b.par || hiddenBox(b)) return; if (b.w === undefined) return; damageRect(screenRect(b)); }
+/* not laid out yet = no origin box, unless it is positioned against the page itself (absk: laid out as a positioned box) */
+function damageBox(b) { if (!b || !b.org && b.par && !b.absk || hiddenBox(b)) return; if (b.w === undefined) return; damageRect(screenRect(b)); }
 const damageEl = el => { if (el._box) damageBox(el._box); wake(); };
 
 /* paint order: stacking contexts hold their layers sorted by z-index */
 const makesSC = b => { const s = b.st; return s.opacity < 1 || tf(s) || s.filter || s.clipPath || s.maskLayers || s.mixBlendMode !== 'normal' || s.position === 'fixed' || s.position === 'sticky' || s.isolation === 'isolate' || (s.zIndex !== 'auto' && (s.position !== 'static' || (b.par && (b.par.kind === FLEX || b.par.kind === GRID)))) || (s.willChange !== 'auto' && /transform|opacity/.test(s.willChange)); };
 function order() { doc._order = false; const go = (b, sc) => { for (const c of b.ch) { if (c.kind === TEXT || c.kind === BRK) continue; const S = c.anon ? false : makesSC(c), lay = S || (!c.anon && c.st.position !== 'static'); c.layer = lay; c.sc = null; if (lay) { const z = c.st.zIndex === 'auto' || (c.st.position === 'static' && !(b.kind === FLEX || b.kind === GRID)) ? 0 : c.st.zIndex; sc.l.push({ b: c, z }); } if (S) { const n = c.sc = { b: c, l: [] }; go(c, n); fin(n); } else go(c, sc); } }, fin = n => { n.l.forEach((e, i) => { e.i = i; }); n.l.sort((a, b) => a.z - b.z || a.i - b.i); }; const r = doc._rootBox, n = r.sc = { b: r, l: [] }; go(r, n); fin(n); }
 
-let PS = 1; const sn = v => Math.round(v * PS) / PS;   // snap to device pixels
+let PS = 1, SN = 1; const sn = v => Math.round(v * SN) / SN;   // snap to device pixels (NVUI.snapCss: to CSS pixels, as Chromium does while it only emulates a phone's pixel ratio)
 let g = null, cull = null, alpha = 1, curM = [1, 0, 0, 1, 0, 0];
 const pushM = m => { const o = curM; curM = mulM(curM, m); return o; }, popM = o => { curM = o; }, curScale = () => Math.sqrt(Math.abs(curM[0] * curM[3] - curM[1] * curM[2])) || 1;
 const caps = { shadow: true, filter: true, spacing: true };
@@ -60,13 +61,13 @@ function rectFill(x, y, w, h) { if (rshape) { g.beginPath(); rrect(...rshape); g
 function pathRect(x, y, w, h) { if (!poly || polyHas(x, y, w, h)) { g.rect(x, y, w, h); return; } const q = cut(poly, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]); if (q.length > 2) trace(q); }
 function paintFrame(ctx) {   // -> number of repainted pixels
   if (doc._order) order(); const D = doc._damage; doc._damage = []; if (!D.length || !doc._rootBox) return 0; let px = 0; doc._ops = 0;
-  const S = PS = NVUI.dpr / NVUI.lz; for (const r of D) { const x = Math.floor(r[0] * S), y = Math.floor(r[1] * S), w = Math.ceil(r[2] * S) - x, h = Math.ceil(r[3] * S) - y; px += w * h; g = ctx; alpha = 1; curM = [S, 0, 0, S, 0, 0]; cull = [x / S, y / S, (x + w) / S, (y + h) / S]; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.clearRect(x, y, w, h); if (S !== 1) g.scale(S, S); poly = null; paintSC(doc._rootBox); g.restore(); } if (ctx.nv) { ctx.end(); while (used.length) pool.push(used.pop()); } return px;
+  const S = PS = NVUI.dpr / NVUI.lz; SN = NVUI.snapCss ? 1 : PS; for (const r of D) { const x = Math.floor(r[0] * S), y = Math.floor(r[1] * S), w = Math.ceil(r[2] * S) - x, h = Math.ceil(r[3] * S) - y; px += w * h; g = ctx; alpha = 1; curM = [S, 0, 0, S, 0, 0]; cull = [x / S, y / S, (x + w) / S, (y + h) / S]; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.clearRect(x, y, w, h); if (S !== 1) g.scale(S, S); poly = null; paintSC(doc._rootBox); g.restore(); } if (ctx.nv) { ctx.end(); while (used.length) pool.push(used.pop()); } return px;
 }
 function paintSC(b) {   // a stacking context: effects, then background, negative layers, flow, layers
   const st = b.st; if (st.opacity === 0) return; const m = matrixOf(b); let C = cull, Z = null; const P0 = poly; if (m) { const v = visualT(b); if (!vis(v)) return; const i = inv(m); if (!i) return; g.save(); g.transform(m[0], m[1], m[2], m[3], m[4], m[5]); Z = pushM(m); cull = mapRect(i, cull); if (poly) { poly = poly.map(p => [i[0] * p[0] + i[2] * p[1] + i[4], i[1] * p[0] + i[3] * p[1] + i[5]]); if (convex(poly) < 0) poly.reverse(); } } else if (!vis(visual(b))) return;
-  let cp = st.clipPath; if (cp && cp.k === 'poly') { let q = cp.pts.map(p => [b.ax + rl(p[0], b.w), b.ay + rl(p[1], b.h)]); const s = convex(q); if (s) { if (s < 0) q.reverse(); poly = poly ? cut(poly, q) : q; cp = null; if (poly.length < 3) { poly = P0; if (m) { popM(Z); g.restore(); } cull = C; return; } } } if (cp) { g.save(); clipShape(b, cp); }
-  const eff = (st.filter && (!g.nv || st.filter.some(f => f[0] === 'blur'))) || st.maskLayers || st.mixBlendMode !== 'normal', A = alpha; if (eff || (st.opacity < 1 && !flat(b))) group(b, () => inner(b)); else { alpha *= st.opacity; inner(b); alpha = A; }
-  if (cp) g.restore(); if (m) { popM(Z); g.restore(); } cull = C; poly = P0;
+  let cp = st.clipPath, bx = null; if (cp && cp.k === 'poly') { let q = cp.pts.map(p => [b.ax + rl(p[0], b.w), b.ay + rl(p[1], b.h)]); const s = convex(q); if (s) { if (s < 0) q.reverse(); poly = poly ? cut(poly, q) : q; cp = null; if (poly.length < 3) { poly = P0; if (m) { popM(Z); g.restore(); } cull = C; return; } bx = clipBounds(b); } } if (cp) { g.save(); clipShape(b, cp); } else if (bx) { g.save(); g.beginPath(); g.rect(bx[0], bx[1], bx[2] - bx[0], bx[3] - bx[1]); g.clip(); }   /* boxes are cut to the polygon, text only to its bounds */
+  const eff = (st.filter && (!g.nv || st.filter.some(f => f[0] === 'blur'))) || st.maskLayers || st.mixBlendMode !== 'normal', A = alpha; if (eff || (st.opacity < 1 && !flat(b))) group(b, () => inner(b)); else { alpha *= st.opacity; if (g.nv && st.filter) boxGlow(b, st.filter); inner(b); alpha = A; }
+  if (cp || bx) g.restore(); if (m) { popM(Z); g.restore(); } cull = C; poly = P0;
 }
 function inner(b) { const L = b.sc ? b.sc.l : EMPTY; let i = 0; decorate(b); for (; i < L.length && L[i].z < 0; i++) layerAt(L[i].b, b); flow(b); for (; i < L.length; i++) layerAt(L[i].b, b); }
 function layerAt(c, scb) {   // a layer painted from its stacking context: apply the clips between the two
@@ -80,7 +81,7 @@ function clipBox(b) { const x = b.ax + b.bl, y = b.ay + b.bt, w = b.w - b.bl - b
 function flow(b) {   // everything in normal flow inside b that is not a layer
   const C = cull; if (b.scr) { if (!(b.st.overflowX === 'visible')) { g.save(); clipBox(b); } }
   if (b.kind === REPL) { if (b.st.visibility === 'visible') replaced(b); if (b.scr) g.restore(); cull = C; return; }
-  if (b.lines) inlineContent(b); else for (const c of b.ch) if (c.kind !== TEXT && c.kind !== BRK && !c.layer) { decorate(c); flow(c); }
+  if (b.lines) inlineContent(b); else for (const c of b.ch) if (c.kind !== TEXT && c.kind !== BRK && !c.layer && vis(visual(c))) { decorate(c); flow(c); }
   if (b.scr) g.restore(); cull = C; if (b.st.display === 'list-item' && b.st.listStyleType !== 'none' && b.lines && b.lines[0]) marker(b);
 }
 function inlineContent(b) {
@@ -100,7 +101,7 @@ const setA = c => { const a = c.a * alpha; return a; };
 function fill(c) { g.globalAlpha = alpha; g.fillStyle = c.s; doc._ops++; }
 
 function decorate(b) {
-  if (b.kind === INLINE) { if (b.layer) inlineLayer(b); return; } if (b.st.visibility !== 'visible' || b.w <= 0 && !b.st.boxShadow && !b.bt) return; const r = visual(b); if (!vis([r[0], r[1], r[2], r[3]])) return; deco(b, b.ax, b.ay, b.w, b.h, b.st, true, true);
+  if (b.kind === INLINE) { if (b.layer) inlineLayer(b); return; } if (NVUI.overlay && b.el && !b.ps && (b.el._t === 'html' || b.el._t === 'body')) return; /* the 3D view is behind */ if (b.st.visibility !== 'visible' || b.w <= 0 && !b.st.boxShadow && !b.bt) return; const r = visual(b); if (!vis([r[0], r[1], r[2], r[3]])) return; deco(b, b.ax, b.ay, b.w, b.h, b.st, true, true);
 }
 function decoFrag(b, f, blk) { if (b.st.visibility !== 'visible') return; const x = blk.ax + f.x, y = blk.ay + f.y; if (!vis([x - 60, y - 60, x + f.w + 60, y + f.h + 60])) return; const w0 = b.w, h0 = b.h; b.w = f.w; b.h = f.h; deco(b, x, y, f.w, f.h, b.st, f.first, f.last); b.w = w0; b.h = h0; }
 function deco(b, ax, ay, w, h, st, first, last) {
@@ -145,9 +146,10 @@ function bgPaint(l, b, x, y, w, h, bd, st) {
   const rx = l.rep[0] !== 'no-repeat', ry = l.rep[1] !== 'no-repeat'; void cur;
   const X0 = Math.max(cx, cull[0]), Y0 = Math.max(cy, cull[1]), X1 = Math.min(cx + cw, cull[2]), Y1 = Math.min(cy + ch, cull[3]); if (X1 <= X0 || Y1 <= Y0) return;
   let i0 = 0, i1 = 0, j0 = 0, j1 = 0; if (rx) { i0 = Math.floor((X0 - ox) / tw); i1 = Math.ceil((X1 - ox) / tw) - 1; } if (ry) { j0 = Math.floor((Y0 - oy) / th); j1 = Math.ceil((Y1 - oy) / th) - 1; } if ((i1 - i0 + 1) * (j1 - j0 + 1) > 4000) return;
-  const single = ox <= cx + .01 && oy <= cy + .01 && ox + tw >= cx + cw - .01 && oy + th >= cy + ch - .01; if (single) { i0 = i1 = j0 = j1 = 0; }
-  if (im.k === 'linear' && !src && !single && im.stops.every(s => s.c && s.c.s === im.stops[0].c.s)) { fill(im.stops[0].c); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const a = Math.max(cx, ox + i * tw), q = Math.max(cy, oy + j * th); rectFill(a, q, Math.min(cx + cw, ox + (i + 1) * tw) - a, Math.min(cy + ch, oy + (j + 1) * th) - q); } return; }
+  const single = ox <= cx + .01 && oy <= cy + .01 && ox + tw >= cx + cw - .01 && oy + th >= cy + ch - .01; const R0 = rshape, round1 = !single && !src && R0 && i0 <= 0 && i1 >= 0 && j0 <= 0 && j1 >= 0 && tw > cw * .8 && th > ch * .8; if (single || round1) { i0 = i1 = j0 = j1 = 0; } else if (R0 && i1 - i0 + j1 - j0 > 0) rshape = null;   /* a rounded box is filled as one shape: one tile (only the border shows its repeats), or square tiles */
+  if (im.k === 'linear' && !src && !single && im.stops.every(s => s.c && s.c.s === im.stops[0].c.s)) { fill(im.stops[0].c); for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const a = Math.max(cx, ox + i * tw), q = Math.max(cy, oy + j * th); rectFill(a, q, Math.min(cx + cw, ox + (i + 1) * tw) - a, Math.min(cy + ch, oy + (j + 1) * th) - q); } rshape = R0; return; }
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const tx = ox + i * tw, ty = oy + j * th, a = Math.max(cx, tx), c = Math.max(cy, ty), e = Math.min(cx + cw, tx + tw), f = Math.min(cy + ch, ty + th); if (e <= a || f <= c) continue; if (src) { g.globalAlpha = alpha; g.drawImage(src, (a - tx) / tw * src.width, (c - ty) / th * src.height, (e - a) / tw * src.width, (f - c) / th * src.height, a, c, e - a, f - c); } else gradFill(im, tx, ty, tw, th, a, c, e - a, f - c, b.z); }
+  rshape = R0;
 }
 const bgImgs = new Map(); function bgImage(u) { const e = bgImgs.get(u); if (e) return e.im; const o = { im: null }; bgImgs.set(u, o); host.loadImage(u).then(im => { o.im = im; doc._damage.push([0, 0, doc._vw, doc._vh]); wake(); }, () => { }); return null; }
 function resolveStops(im, len1) {   // -> [[position 0..1 along len1, colour]], monotonous
@@ -195,6 +197,8 @@ function repLinear(s, ln, sx, sy, mx, my, x, y, w, h) {
 function conic(im, tx, ty, tw, th, x, y, w, h) { const cx = tx + rl(im.at[0], tw), cy = ty + rl(im.at[1], th), s = resolveStops(im, 1), R = Math.hypot(tw, th), at = t => { if (t <= s[0][0]) return s[0][1]; for (let i = 1; i < s.length; i++) if (t <= s[i][0]) { const d = s[i][0] - s[i - 1][0]; return d > 0 ? lerpC(s[i - 1][1], s[i][1], (t - s[i - 1][0]) / d) : s[i][1]; } return s[s.length - 1][1]; }; g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); const N = hard(s) ? 0 : 96, cut = []; if (N) for (let i = 0; i <= N; i++) cut.push(i / N); for (const q of s) cut.push(Math.min(1, Math.max(0, q[0]))); cut.push(0, 1); cut.sort((a, b) => a - b); for (let i = 1; i < cut.length; i++) { if (cut[i] - cut[i - 1] < 1e-6) continue; const c = at((cut[i] + cut[i - 1]) / 2); if (c.a <= 0) continue; const A = (im.from + cut[i - 1] * 360 - 90) * RAD, B = (im.from + cut[i] * 360 - 90) * RAD + (N ? .004 : 0); fill(c); g.beginPath(); g.moveTo(cx, cy); const st = Math.max(1, Math.ceil((B - A) / .4)); for (let k = 0; k <= st; k++) { const t = A + (B - A) * k / st; g.lineTo(cx + Math.cos(t) * R, cy + Math.sin(t) * R); } g.closePath(); g.fill(); } g.restore(); }
 
 /* ---- offscreen groups: opacity, filter, mask, blend ---- */
+/* without filters: a drop-shadow as the soft shadow of the element's own boxes (one draw each); text and pictures get none */
+function boxGlow(b, fl) { for (const f of fl) if (f[0] === 'drop-shadow' && f[3] > 0) for (const c of [b, ...b.ch]) { const q = c.st; if (c.w > 0 && c.h > 0 && q && c.kind !== TEXT && ((q.backgroundColor && q.backgroundColor.a > .05) || q.backgroundImage)) { g.globalAlpha = alpha; g.shadow(c.ax + f[1], c.ay + f[2], c.w, c.h, 0, f[3] * 2.2, f[4], 0, 0, 0, 0, 0); doc._ops++; } } }
 const cssFilter = (f, k) => f.map(x => x[0] === 'blur' ? 'blur(' + x[1] * k + 'px)' : x[0] === 'drop-shadow' ? 'drop-shadow(' + x[1] * k + 'px ' + x[2] * k + 'px ' + x[3] * k + 'px ' + x[4].s + ')' : x[0] === 'hue-rotate' ? 'hue-rotate(' + x[1] + 'deg)' : x[0] + '(' + x[1] + ')').join(' ');
 function offscreen(box, pad, body, after) {   // draws body on its own canvas in device pixels (box: local bounds), lets `after` work on it, then puts it back
   const M = curM.slice(), dv = mapRect(M, box), x0 = Math.floor(dv[0] - pad), y0 = Math.floor(dv[1] - pad), w = Math.ceil(dv[2] + pad) - x0, h = Math.ceil(dv[3] + pad) - y0; if (!(w > 0 && h > 0) || w > 8000 || h > 8000) return;
@@ -227,7 +231,7 @@ function text(p, b, l) {
 }
 function decoOf(t) { let out = null; for (let b = t.par; b; b = b.par) { const s = b.st; if (s.textDecorationLine !== 'none' && !b.anon) for (const k of s.textDecorationLine.split(' ')) (out || (out = [])).push([k, s.textDecorationColor, s]); if (b.kind !== INLINE && !b.anon && (isAbs(s) || (b.par && (b.kind !== BLOCK || s.display === 'inline-block')))) break; } return out; }
 function textShadow(s, str, x, y, F, ls, st, w) {
-  if (g.nv && s.b > 0) { const k = curScale(), sg = s.b / 2 * k, sw = F.size * k * (F.faces[0].b ? .16 : .12), a = Math.min(1, .8 * sw / (sw + sg)) * s.c.a; runsAt(F, str, x + s.x, ls, (r, X) => g.glow(r.s, F.faces[r.i].f.name, F.size, X, y + s.y, ls, s.c, a, s.b * k * 1.1)); return; }
+  if (g.nv && s.b > 0) { const k = curScale(), sg = s.b / 2 * k, sw = F.size * k * (F.faces[0].b ? .16 : .12), a = Math.min(1, .5 * sw / (sw + sg)) * s.c.a; runsAt(F, str, x + s.x, ls, (r, X) => g.glow(r.s, F.faces[r.i].f.name, F.size, X, y + s.y, ls, s.c, a, s.b * k * 1.1)); return; }
   if (s.b > 0 && !caps.shadow) { blurText(s, str, x, y, F, ls, st, w); return; } if (s.b <= 0) { g.fillStyle = s.c.s; glyphs(str, x + s.x, y + s.y, F, ls, st); return; }
   g.save(); gCtx = null; const [dx, dy] = caster(s.c, s.b); glyphs(str, x + s.x - dx, y + s.y - dy, F, ls, st); g.restore(); gCtx = null;
 }
