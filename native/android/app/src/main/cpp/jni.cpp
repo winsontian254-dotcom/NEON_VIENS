@@ -1,8 +1,11 @@
 // JNI layer of the app: com.neonveins.nativetest.Native (Java calls C++) and Host.call / Host.log (C++ calls Java).
 //
-// Threads: `start attach resize frame detach pause resume` belong to the render thread (Babylon Native checks this),
-// `emit pointer pad waitForJs sync` may come from any thread, JavaScript runs on a thread of its own.
+// Threads: `start attach resize frame detach waitForJs pause resume` belong to the render thread (Babylon Native checks this),
+// `emit pointer pad sync` may come from any thread and never wait, JavaScript runs on a thread of its own.
+// JavaScript waits for the render thread when it reads a canvas back, so the render thread only waits for JavaScript in
+// waitForJs, which goes on drawing.
 #include "EngineSetup.h"
+#include "FrameStats.h"
 #include "HostServices.h"
 
 #include <AndroidExtensions/Globals.h>
@@ -308,8 +311,16 @@ namespace
             if (g_app.view)
             {
                 g_app.view->RenderFrame();
+                nv::AddFrameStats(*g_app.host);
             }
         }) ? JNI_TRUE : JNI_FALSE;
+    }
+
+    // Keeps drawing while it waits: see HostServices::WaitForJs
+    jboolean WaitForJs(JNIEnv* env, jclass, jint milliseconds)
+    {
+        const auto host = Host();
+        return !host || host->WaitForJs(std::chrono::milliseconds{milliseconds}, [env] { Frame(env, nullptr); }) ? JNI_TRUE : JNI_FALSE;
     }
 
     void PauseAudio(bool paused)
@@ -379,12 +390,6 @@ namespace
             copy(axes, pad.axes);
         }
         host->Pad(pad);
-    }
-
-    jboolean WaitForJs(JNIEnv*, jclass, jint milliseconds)
-    {
-        const auto host = Host();
-        return !host || host->WaitForJs(std::chrono::milliseconds{milliseconds}) ? JNI_TRUE : JNI_FALSE;
     }
 
     void Sync(JNIEnv*, jclass)

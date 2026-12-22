@@ -12,4 +12,8 @@ if(NOT ANDROID)
     find_package(X11 REQUIRED)
     add_executable(scene_test scene_test.cpp)
     target_link_libraries(scene_test PRIVATE nv_host Embedding X11::X11)
+    if(NV_GAME) # the real game, joined as in the app
+        add_executable(game_test game_test.cpp)
+        target_link_libraries(game_test PRIVATE nv_host Embedding WebAudio bgfx X11::X11)
+    endif()
 endif()

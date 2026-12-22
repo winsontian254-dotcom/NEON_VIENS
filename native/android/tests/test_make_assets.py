@@ -59,18 +59,20 @@ for name, source in zip(names, p.scripts):
     check(data.split('\n')[0] in lines[first - 1], name + ' starts at the line in its name')
 check((assets / 'game/style.css').read_text(encoding='utf-8') == '\n'.join(p.styles) != '', 'style.css')
 check('<script' not in (assets / 'game/body.html').read_text(encoding='utf-8'), 'body.html ends before the scripts')
-boot = (assets / 'boot/game.txt').read_text().split()
-check(boot[0] == 'host/host.js' and boot[-len(names):] == names, 'start order: host first, game last')
+if (assets / 'boot/game.txt').exists():
+    boot = (assets / 'boot/game.txt').read_text().split()
+    order = ['host/host.js', 'ui/dist/nvui.js', 'ui/host-babylon.js', 'host/game-boot.js', 'vendor/babylon.es5.js', 'engine/shim.js', *names, 'host/game-view.js', 'host/game-start.js']
+    check([b for b in boot if b in order] == order, 'start order of native/README.md')
 
 with tempfile.TemporaryDirectory() as tmp:  # an area that is switched on: its files are bundled, its scripts run in order
     tmp = pathlib.Path(tmp)
     area = tmp / 'native/ui'
     (area / 'fonts').mkdir(parents=True)
     (area / 'dist').mkdir()
-    for f in ('dist/nvui.js', 'fonts/a.ttf', 'fonts/OFL.txt', 'other.js'):
+    for f in ('dist/nvui.js', 'host-babylon.js', 'fonts/a.ttf', 'fonts/OFL.txt', 'other.js'):
         (area / f).write_text(f)
     got = make_assets.add_area(tmp / 'native', 'ui', tmp / 'out')
-    check(got == ['ui/dist/nvui.js'], f'scripts of an area: {got}')
+    check(got == ['ui/dist/nvui.js', 'ui/host-babylon.js'], f'scripts of an area: {got}')
     check((tmp / 'out/ui/fonts/a.ttf').exists() and (tmp / 'out/ui/fonts/OFL.txt').exists() and not (tmp / 'out/ui/other.js').exists(), 'the fonts with their licence, and nothing else')
 print(f'test_make_assets: {checks} checks, {failed} failed')
 sys.exit(1 if failed else 0)

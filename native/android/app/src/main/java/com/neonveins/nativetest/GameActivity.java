@@ -57,6 +57,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Se
     private TextView status, error, logText;
     private View logPanel;
     TextInput text;
+    Watch watch;
     private String boot;
     private int width, height;
     private boolean gyroWanted, resumed;
@@ -96,6 +97,8 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Se
         LogStore.listen((level, message) -> { if (level >= 3) ui.post(() -> showError(message)); });
 
         Native.init(getApplicationContext(), new File(getFilesDir(), "localStorage.nv").getPath());
+        watch = new Watch(this);
+        watch.mark("app started");
         render = new RenderThread();
         render.boot(new File(getCacheDir(), "shaders-" + BuildInfo.VERSION_CODE + ".bin").getPath(), 0, scripts(boot));
     }
@@ -115,6 +118,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Se
         resumed = true;
         immersive();
         sensor();
+        watch.run(true);
         render.onAppResume();
     }
 
@@ -124,6 +128,7 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Se
             sensor();
             releaseInput();
             text.close();
+            watch.run(false);
             render.onAppPause();
         }
         super.onPause();
@@ -139,6 +144,12 @@ public class GameActivity extends Activity implements SurfaceHolder.Callback, Se
         // onPause has saved and synced everything. The process holds nothing but the game, and ending it is quicker and
         // safer than taking a running JavaScript engine and its GPU objects apart.
         android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
+    @SuppressWarnings("deprecation") // the levels while running are the interesting ones, and nothing replaces them
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (watch != null && level >= TRIM_MEMORY_RUNNING_LOW && level < TRIM_MEMORY_UI_HIDDEN) watch.mark("Android is short of memory (level " + level + ")");
     }
 
     @Override public void onWindowFocusChanged(boolean focus) {

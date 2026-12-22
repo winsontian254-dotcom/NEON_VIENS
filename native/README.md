@@ -28,4 +28,14 @@ beside the current app. Nothing here changes `index.html`, `android/` or `androi
 6. the script blocks of `index.html`, in document order
 
 ## Status
-Work in progress, checkpointed. Nothing here has run on a phone yet, and the four areas are not joined into one app.
+The four areas are joined in one test app (`native/android/build.sh`, application id `com.neonveins.nativetest`, installed beside the
+current app). On Linux the real game runs from the language screen into the Training Zone with 3D, interface and sound, without errors.
+**Nothing here has run on a phone yet.**
+
+Known problems:
+- Cardboard draws a wrong picture and is marked as not working on the start screen.
+- Colour-blind filters, background blur and the logo's torn edge are missing in the interface.
+- V8 (`libv8android.so`) contains glibc's sine and cosine, LGPL 2.1 or later. That breaks the rule above and has to be solved
+  (V8 rebuilt with `v8_use_libm_trig_functions=false`) or accepted before any public release; see `native/android/licenses`.
+- Loading the city took 0.8 to 0.95 GB of memory on Linux, which may be too much for phones with little memory.
+- Story missions, the open city, multiplayer and accounts have not been started inside the app.

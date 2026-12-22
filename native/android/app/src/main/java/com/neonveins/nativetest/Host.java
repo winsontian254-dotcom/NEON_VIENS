@@ -65,6 +65,8 @@ final class Host {
             case "textOpen": g.runOnUiThread(() -> g.text.open((JSONObject) arg)); return "";
             case "textSet": g.runOnUiThread(() -> g.text.set((JSONObject) arg)); return "";
             case "textClose": g.runOnUiThread(() -> g.text.close()); return "";
+            case "mark": g.watch.mark(String.valueOf(arg)); return "";
+            case "memory": return g.watch.last();
             case "backHandled": g.runOnUiThread(g::backHandled); return "";
             case "exit": g.runOnUiThread(g::finish); return "";
             case "restart": g.runOnUiThread(g::restart); return "";

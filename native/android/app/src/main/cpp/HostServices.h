@@ -66,7 +66,12 @@ namespace nv
         void Pad(const PadState& state);
 
         // Waits until JavaScript has handled everything posted before this call. False when it took longer than the limit.
-        bool WaitForJs(std::chrono::milliseconds limit);
+        // JavaScript itself waits for the render thread when it reads a canvas back or paints a burst of them, so the render
+        // thread must pass `meanwhile`, which draws a frame; otherwise the two wait for each other until the limit.
+        bool WaitForJs(std::chrono::milliseconds limit, const std::function<void()>& meanwhile = {});
+
+        // Render thread, after a frame: what the graphics driver (on the processor) and the GPU needed. JavaScript takes the sums with NVNative.frames().
+        void AddFrame(double driverMs, double gpuMs, uint32_t draws);
 
         Storage& GetStorage() { return m_storage; }
         Platform& GetPlatform() { return *m_platform; }
@@ -96,6 +101,7 @@ namespace nv
         std::deque<Event> m_events;
         bool m_drainScheduled{};
         std::vector<PadState> m_pads;
+        struct { uint32_t count{}; double driver{}, gpu{}, draws{}, driverTop{}, gpuTop{}; } m_frames;
 
         Napi::ObjectReference m_native; // JavaScript thread only
     };

@@ -6,9 +6,9 @@
   game/      the script blocks of index.html, unchanged, in document order: NN-L<line>.js (line = where the block starts in
              index.html, so "03-L512.js line 10" is line 521 of index.html), scripts.txt (their list), style.css (every
              <style> block), body.html (the markup before the first script), version.json
-  <area>/    what AREAS below lists for the areas switched on with --areas
+  <area>/    what AREAS below lists, only with --game
+  boot/      which scripts to run, in order: selftest.txt, and game.txt only with --game
   licenses.txt  the licence texts that have to come with the app
-  boot/      selftest.txt, game.txt (which scripts to run, in order), missing.txt (areas that are not switched on)
 """
 import argparse
 import pathlib
@@ -16,13 +16,15 @@ import re
 import shutil
 import sys
 
-# What the app takes from the other native areas, relative to native/<area>. Scripts run in this order, at the area's place in
-# the start-up order of native/README.md; the other files are only bundled. The C++ side of an area is in app/src/main/cpp/CMakeLists.txt.
+# With --game: what the app takes from the other native areas, relative to native/<area>. Scripts run in this order, at the area's
+# place in the start-up order of native/README.md; the other files are only bundled. The C++ side is in CMakeLists.txt and build.sh.
 AREAS = {
-    'ui': {'scripts': ['dist/nvui.js'], 'files': ['fonts/*']},
+    'ui': {'scripts': ['dist/nvui.js', 'host-babylon.js'], 'files': ['fonts/*']},
     'audio': {'scripts': [], 'files': []},  # C++ only: AudioContext exists before the first script
     'engine': {'scripts': ['shim.js'], 'files': []},
 }
+NOTICES = ['ui/fonts/OFL-*.txt', 'audio/Source/Core/LICENSE*']
+
 
 SRC_SCRIPT = re.compile(r'<script\b([^>]*)>(.*?)</script\s*>', re.S | re.I)
 
@@ -72,21 +74,21 @@ def main():
     p.add_argument('--babylon', type=pathlib.Path, required=True, help='node_modules with babylonjs, babylonjs-loaders and babylonjs-materials')
     p.add_argument('--out', type=pathlib.Path, required=True)
     p.add_argument('--notice', type=pathlib.Path, help='licence texts of the bundled software (NOTICE.md of Babylon Native)')
-    p.add_argument('--areas', default='', help='the areas to include, separated by spaces: ' + ' '.join(AREAS))
+    p.add_argument('--game', action='store_true', help='include native/ui, native/audio and native/engine and the start list of the real game')
     a = p.parse_args()
-    wanted = a.areas.split()
-    if set(wanted) - set(AREAS):
-        p.error('unknown area ' + ' '.join(set(wanted) - set(AREAS)))
     native, out = a.repo / 'native', a.out
     if out.exists() and any(out.iterdir()):
         sys.exit(f'make_assets: {out} is not empty') # build.sh starts with a fresh folder
     for d in ('host', 'vendor', 'boot'):
         (out / d).mkdir(parents=True)
 
-    for f in ('host.js', 'selftest.js'):
+    for f in ('host.js', 'selftest.js', 'game-boot.js', 'game-view.js', 'game-start.js'):
         shutil.copyfile(native / 'android/app/src/main/js' / f, out / 'host' / f)
     if a.notice:
-        shutil.copyfile(a.notice, out / 'licenses.txt')
+        texts = [a.notice, *sorted((native / 'android/licenses').glob('*.md'))]
+        for pattern in NOTICES if a.game else []:
+            texts += sorted(native.glob(pattern))
+        (out / 'licenses.txt').write_text('\n\n'.join(f'==== {t.name} ====\n\n' + t.read_text(encoding='utf-8') for t in texts), encoding='utf-8')
     vendor = []
     for f in ('babylonjs/babylon.es5.js', 'babylonjs-loaders/babylonjs.loaders.es5.js', 'babylonjs-materials/babylonjs.materials.es5.js'):
         shutil.copyfile(a.babylon / f, out / 'vendor' / pathlib.Path(f).name)
@@ -95,13 +97,12 @@ def main():
     game = extract_game((a.repo / 'index.html').read_text(encoding='utf-8'), out / 'game')
     shutil.copyfile(a.repo / 'version.json', out / 'game/version.json')
 
-    areas = {area: add_area(native, area, out) if area in wanted else [] for area in AREAS}
-    boot = ['host/host.js', *areas['ui'], *areas['audio'], *vendor, *areas['engine'], *game]
-    (out / 'boot/game.txt').write_text('\n'.join(boot) + '\n', encoding='utf-8')
     (out / 'boot/selftest.txt').write_text('\n'.join(['host/host.js', vendor[0], 'host/selftest.js']) + '\n', encoding='utf-8')
-    missing = [area for area in AREAS if area not in wanted]
-    (out / 'boot/missing.txt').write_text(', '.join(missing), encoding='utf-8')
-    print(f'assets: {len(game)} game scripts; ' + (f'areas switched off: {", ".join(missing)}' if missing else 'all areas included'))
+    if a.game:
+        area = {name: add_area(native, name, out) for name in AREAS}
+        boot = ['host/host.js', *area['ui'], 'host/game-boot.js', *area['audio'], *vendor, *area['engine'], *game, 'host/game-view.js', 'host/game-start.js']
+        (out / 'boot/game.txt').write_text('\n'.join(boot) + '\n', encoding='utf-8')
+    print(f'assets: {len(game)} game scripts, ' + ('with the start list of the game' if a.game else 'self-test only'))
 
 
 if __name__ == '__main__':

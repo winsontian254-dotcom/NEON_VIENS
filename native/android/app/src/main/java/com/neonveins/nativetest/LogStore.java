@@ -50,12 +50,19 @@ final class LogStore {
 
     static synchronized String text() { return String.join("\n", lines); }
 
+    /** The lines of a log that say how fast the app was and how much memory it needed: device, graphics, levels, frame times, memory, errors. */
+    static String report(String log) {
+        StringBuilder out = new StringBuilder();
+        for (String line : log.split("\n")) if (line.matches("\\S+ (E .*|I (Neon Veins Native|Graphics:|memory |[0-9.]+ s: ).*)")) out.append(line, 0, Math.min(line.length(), 700)).append('\n');
+        return out.toString();
+    }
+
     static String read(File f) {
         try (FileInputStream in = new FileInputStream(f)) {
-            byte[] b = new byte[(int) f.length()];
-            int at = 0, n;
-            while (at < b.length && (n = in.read(b, at, b.length - at)) > 0) at += n;
-            return new String(b, 0, at, StandardCharsets.UTF_8);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(); // not by File.length(): files in /proc have none
+            byte[] b = new byte[16384];
+            for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+            return out.toString("UTF-8");
         } catch (Exception e) { return ""; }
     }
 }

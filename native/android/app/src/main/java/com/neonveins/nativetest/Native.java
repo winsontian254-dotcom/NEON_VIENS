@@ -18,6 +18,8 @@ final class Native {
     static native void resize(int width, int height);
     static native boolean frame();
     static native void detach();
+    /** Until JavaScript has handled every event so far, drawing meanwhile. False: it took too long. */
+    static native boolean waitForJs(int milliseconds);
     static native void pause();
     static native void resume();
 
@@ -25,6 +27,5 @@ final class Native {
     static native void emit(String type, String json, byte[] body);
     static native void pointer(int action, int id, float x, float y, float pressure, int kind, int button, int buttons, boolean primary, double time);
     static native void pad(int device, boolean connected, String name, float[] buttons, float[] axes, double time);
-    static native boolean waitForJs(int milliseconds);
     static native void sync();
 }

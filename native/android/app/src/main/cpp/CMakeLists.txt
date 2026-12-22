@@ -10,15 +10,12 @@ endif()
 if(ANDROID)
     add_library(neonveins SHARED jni.cpp)
     target_compile_options(neonveins PRIVATE -Wall -Wextra -Werror)
-    target_link_libraries(neonveins PRIVATE nv_host Embedding AndroidExtensions android log EGL GLESv3 z)
+    target_link_libraries(neonveins PRIVATE nv_host Embedding AndroidExtensions bgfx android log EGL GLESv3 z)
     # Only JNI_OnLoad is visible from outside; everything unused is dropped.
     target_link_options(neonveins PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL -Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map)
     set_property(TARGET neonveins PROPERTY LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/exports.map)
 
-    # The C++ side of the other native areas, switched on with NV_AREAS (see build.sh). Their JavaScript is listed in tools/make_assets.py,
-    # and the engine area is patches to Babylon Native itself, which build.sh applies.
-    if("audio" IN_LIST NV_AREAS)
-        add_subdirectory("${NV_NATIVE_DIR}/audio" "${CMAKE_BINARY_DIR}/WebAudio" EXCLUDE_FROM_ALL)
+    if(NV_GAME) # native/ui and native/engine have no C++ of their own to add here: theirs is patched into Babylon Native by build.sh
         target_link_libraries(neonveins PRIVATE WebAudio)
         target_compile_definitions(neonveins PRIVATE NV_WITH_AUDIO=1)
     endif()

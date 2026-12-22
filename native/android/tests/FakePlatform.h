@@ -33,6 +33,8 @@ public:
         if (name == u"setMode") { m_mode = json == u"\"cardboard\"" ? u"cardboard" : u"normal"; return {}; }
         if (name == u"online") return u"true";
         if (name == u"http") Http(json, body);
+        if (name == u"mark") Log(nv::LogLevel::Info, "mark " + Ascii(json));
+        if (name == u"memory") return u"(on a phone)";
         return {};
     }
 
@@ -43,7 +45,12 @@ public:
         {
             return extra->second;
         }
-        std::ifstream in{m_assets / path, std::ios::binary};
+        // The phone's fonts: stand-ins of this machine under the names Android uses
+        static const std::map<std::string, std::string> fonts{
+            {"/system/fonts/Roboto-Regular.ttf", "liberation/LiberationSans-Regular.ttf"}, {"/system/fonts/Roboto-Bold.ttf", "liberation/LiberationSans-Bold.ttf"},
+            {"/system/fonts/DroidSansMono.ttf", "dejavu/DejaVuSansMono.ttf"}};
+        const auto font = fonts.find(path);
+        std::ifstream in{font != fonts.end() ? std::filesystem::path{"/usr/share/fonts/truetype"} / font->second : m_assets / path, std::ios::binary};
         if (!in)
         {
             return std::nullopt;

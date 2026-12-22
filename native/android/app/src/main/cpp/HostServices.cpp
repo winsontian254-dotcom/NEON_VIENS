@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <future>
+#include <utility>
 
 namespace nv
 {
@@ -147,6 +148,21 @@ namespace nv
             return out;
         });
 
+        // Since the last call: frames, sum of driver ms, sum of GPU ms, sum of draw calls, longest driver ms, longest GPU ms
+        add("frames", [this](const Napi::CallbackInfo& info) -> Napi::Value {
+            decltype(m_frames) f;
+            {
+                std::scoped_lock lock{m_mutex};
+                f = std::exchange(m_frames, {});
+            }
+            auto out = Napi::Array::New(info.Env());
+            for (const double v : {static_cast<double>(f.count), f.driver, f.gpu, f.draws, f.driverTop, f.gpuTop})
+            {
+                out.Set(out.Length(), Napi::Number::New(info.Env(), v));
+            }
+            return out;
+        });
+
         m_native = Napi::Persistent(native);
         m_native.SuppressDestruct(); // it goes away with the environment
         env.Global().Set("NVNative", native);
@@ -162,6 +178,17 @@ namespace nv
         {
             runtime.Dispatch(std::move(task));
         }
+    }
+
+    void HostServices::AddFrame(double driverMs, double gpuMs, uint32_t draws)
+    {
+        std::scoped_lock lock{m_mutex};
+        ++m_frames.count;
+        m_frames.driver += driverMs;
+        m_frames.gpu += gpuMs;
+        m_frames.draws += draws;
+        m_frames.driverTop = std::max(m_frames.driverTop, driverMs);
+        m_frames.gpuTop = std::max(m_frames.gpuTop, gpuMs);
     }
 
     void HostServices::Dispatch(Task task)
@@ -324,7 +351,7 @@ namespace nv
         }
     }
 
-    bool HostServices::WaitForJs(std::chrono::milliseconds limit)
+    bool HostServices::WaitForJs(std::chrono::milliseconds limit, const std::function<void()>& meanwhile)
     {
         {
             std::scoped_lock lock{m_mutex};
@@ -336,7 +363,20 @@ namespace nv
         auto done = std::make_shared<std::promise<void>>();
         auto future = done->get_future();
         Dispatch([done](Napi::Env) { done->set_value(); });
-        return future.wait_for(limit) == std::future_status::ready;
+        if (!meanwhile)
+        {
+            return future.wait_for(limit) == std::future_status::ready;
+        }
+        const auto end = std::chrono::steady_clock::now() + limit;
+        while (future.wait_for(std::chrono::milliseconds{4}) != std::future_status::ready)
+        {
+            if (std::chrono::steady_clock::now() >= end)
+            {
+                return false;
+            }
+            meanwhile();
+        }
+        return true;
     }
 
     void HostServices::ReportError(const std::string& where, const Napi::Error& error)

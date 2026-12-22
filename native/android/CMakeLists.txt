@@ -16,7 +16,7 @@ set(BABYLON_NATIVE_DIR "" CACHE PATH "Checkout of Babylon Native (patched by nat
 if(NOT EXISTS "${BABYLON_NATIVE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR "Set BABYLON_NATIVE_DIR to a Babylon Native checkout.")
 endif()
-set(NV_AREAS "" CACHE STRING "Other native areas to include: engine;ui;audio")
+option(NV_GAME "Include native/audio, for the real game (build.sh --game)" OFF)
 get_filename_component(NV_NATIVE_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 
 # ---- Babylon Native, reduced to what the game needs ----
@@ -38,6 +38,9 @@ set(JSRUNTIMEHOST_TESTS OFF CACHE BOOL "" FORCE)
 
 add_subdirectory("${BABYLON_NATIVE_DIR}" "${CMAKE_BINARY_DIR}/BabylonNative" EXCLUDE_FROM_ALL)
 
+if(NV_GAME)
+    add_subdirectory("${NV_NATIVE_DIR}/audio" "${CMAKE_BINARY_DIR}/WebAudio" EXCLUDE_FROM_ALL) # the target WebAudio
+endif()
 add_subdirectory(app/src/main/cpp)
 
 option(NV_HOST_TESTS "Build the programs in tests/" OFF)

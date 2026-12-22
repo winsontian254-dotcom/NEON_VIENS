@@ -17,6 +17,7 @@
  *   NVHost.info                 { model, sdk, language, languages, cores, memory (GB), refresh (Hz), version, code, width, height, ratio, angle, insets }
  *   NVHost.text.open({ value, type: 'text|password|email|number', max, hint, multiline, start, end }) / .set(value, start, end) / .close()
  *   NVHost.gyro(on), NVHost.vibrate(pattern), NVHost.restart() (location.reload), NVHost.exit(), NVHost.status(text) (text over the picture, '' hides it)
+ *   NVHost.mark(text), .memory()  time and memory use, for the log the owner can share
  *   NVHost.openUrl(url), NVHost.runScripts([assets]), NVHost.readText(asset) / readBytes(asset): null when it does not exist; '/system/fonts/<file>' reads a font of the phone
  *   NVHost.uiHost(more), NVHost.connectUI(NVUI): everything above, wired to native/ui (see there)
  */
@@ -71,6 +72,8 @@
     vibrate(pattern) { const p = (Array.isArray(pattern) ? pattern : [pattern]).map(v => Math.max(0, Math.min(10000, Math.round(Number(v) || 0)))).slice(0, 99); call('vibrate', p); return true; },
     restart() { call('restart'); },
     exit() { call('exit'); },
+    mark(text) { call('mark', String(text)); }, // into the log with the time since the start of the app, followed by a line about memory
+    memory: () => call('memory'),
     openUrl(url) { call('openUrl', String(url)); },
     status(text) { call('status', String(text == null ? '' : text)); },
     text: {
@@ -233,7 +236,7 @@
     H.on('pointer', e => ui.pointer(e.type.slice(7), e.clientX, e.clientY, e.pointerId, e.pointerType, Math.max(0, e.button)));
     H.on('wheel', e => ui.wheel(e.clientX, e.clientY, e.deltaX, e.deltaY));
     H.on('key', e => ui.key(e.type === 'keydown', e.code, e.key, { shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey }, e.repeat));
-    H.on('surface', e => { if (!e.lost) ui.resize(e.width / e.ratio, e.height / e.ratio, e.ratio); });
+    H.on('surface', e => { if (!e.lost) ui.resize(Math.floor(e.width / e.ratio), Math.floor(e.height / e.ratio), e.ratio); });
     H.on('lifecycle', e => { ui.visibility(e.state !== 'pause'); if (e.state === 'pause') dom(G, G.Event, 'pagehide', {}); });
     const typing = f => f && (f.tagName === 'TEXTAREA' || f.tagName === 'INPUT' && !/^(checkbox|radio|range|button|submit|color)$/.test(f.type)) ? f : null;
     G.document.addEventListener('focusin', () => {

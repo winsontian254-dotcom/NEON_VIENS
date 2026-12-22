@@ -24,7 +24,9 @@ public final class PlatformTest {
     private static void near(double a, double b, double by, String what) { check(Math.abs(a - b) <= by, what + ": " + a + " instead of " + b); }
 
     public static void main(String[] args) throws Exception {
-        orientation(); keys(); gamepads(); http();
+        String log = "12:00:00.001 I Neon Veins Native 0.1 (1), phone\n12:00:00.002 I BJS - launched\n12:00:01.000 I Graphics: Adreno\n12:00:02.000 I 2.0 s: frames · menus: 60 a second\n12:00:02.100 I memory 300 MB\n12:00:03.000 E broken\n12:00:03.000 W odd\n";
+        check(LogStore.report(log).split("\n").length == 5 && !LogStore.report(log).contains("launched") && !LogStore.report(log).contains("odd") && LogStore.report("").isEmpty(), "the report has the speed, memory and error lines of the log");
+        orientation(); keys(); check(Watch.field("Name:\tx\nVmHWM:\t  972800 kB\nVmRSS:\t 1024 kB\n", "VmHWM") == 950 && Watch.field("", "VmHWM") == 0, "memory from /proc"); gamepads(); http();
         System.out.println("PlatformTest: " + checks + " checks, " + failures + " failed");
         System.exit(failures == 0 ? 0 : 1);
     }

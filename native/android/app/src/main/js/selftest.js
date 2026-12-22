@@ -88,6 +88,7 @@
       'Gyro      ' + (gyro ? Math.round(gyro.alpha) + ' / ' + Math.round(gyro.beta) + ' / ' + Math.round(gyro.gamma) + ' (' + gyroCount + ' readings)' : 'no reading'),
       'Storage   ' + R.storage,
       'Life      resumed ' + resumes + ' times, surface lost ' + lost + ' times',
+      'Memory    ' + H.memory(),
       'Network   ' + R.net,
       'Scripts   ' + R.scripts,
     ].concat(R.errors).join('\n'));
@@ -99,7 +100,7 @@
     knot.rotation.y += .7 * engine.getDeltaTime() / 1000; knot.rotation.x = Math.sin(now / 2300) * .5;
     if (p) { knot.position.x = p.axes[0] * 1.5; knot.position.y = -p.axes[1]; const down = p.buttons[0].pressed; if (down && !padHeld) p.vibrationActuator.playEffect('dual-rumble', { duration: 200, strongMagnitude: 1, weakMagnitude: .5 }); padHeld = down; }
     scene.render(); R.frames++;
-    if (R.frames === 90) compile();
+    if (R.frames === 1) H.mark('self-test: first picture'); if (R.frames === 90) compile();
     if (now > next) { next = now + 250; try { report(); } catch (e) { console.error(e.stack || e); } }
   });
   console.log('Self-test: running');

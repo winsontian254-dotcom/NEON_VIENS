@@ -71,12 +71,16 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(a.apk) as z:
         undefined = nm(path, '--undefined-only') - defined - weak
         check(not undefined, f'{name} finds every symbol on API {a.min_sdk}', ' '.join(sorted(undefined)[:8]))
 
-    check('assets/licenses.txt' in names and b'the V8 project authors' in z.read('assets/licenses.txt'), 'licence texts are included')
+    texts = z.read('assets/licenses.txt') if 'assets/licenses.txt' in names else b''
+    wanted = [b'the V8 project authors', b'==== glibc-in-v8.md'] + ([b'==== LICENSE.chromium.txt', b'==== OFL-orbitron.txt', b'==== OFL-noto-sans-sc-tc.txt'] if 'assets/boot/game.txt' in names else [])
+    check(all(w in texts for w in wanted), 'licence texts are included')
     for boot in ('selftest', 'game'):
+        if f'assets/boot/{boot}.txt' not in names:
+            print(f'  note  the {boot} is not in this build')
+            continue
         scripts = z.read(f'assets/boot/{boot}.txt').decode().split()
         absent = [s for s in scripts if 'assets/' + s not in names]
         check(bool(scripts) and not absent, f'start list {boot}', f'{len(scripts)} scripts' + (', absent: ' + ' '.join(absent) if absent else ''))
-    print('  note  areas switched off: ' + (z.read('assets/boot/missing.txt').decode() or 'none'))
 
 print('check_apk: ' + ('FAILED: ' + '; '.join(failed) if failed else 'all checks passed'))
 sys.exit(1 if failed else 0)

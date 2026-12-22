@@ -38,7 +38,7 @@
   NVAndroid.share('a.txt', 'line "1"\n漢字');
 
   /* ---- navigator, screen ---- */
-  eq('mobile user agent', /Android/i.test(navigator.userAgent) && /Mobile/.test(navigator.userAgent), true); eq('language', navigator.language, 'zh-TW'); eq('memory', navigator.deviceMemory, 8); eq('cores', navigator.hardwareConcurrency, 8); eq('online', navigator.onLine, true);
+  eq('mobile user agent', /Android/i.test(navigator.userAgent) && /Mobile/.test(navigator.userAgent), true); eq('language', navigator.language, 'zh-TW'); eq('memory', navigator.deviceMemory, 8); eq('frame times: six numbers', NVNative.frames().map(Number.isFinite).join(), 'true,true,true,true,true,true'); eq('cores', navigator.hardwareConcurrency, 8); eq('online', navigator.onLine, true);
   eq('screen width', Math.round(screen.width), 914); eq('screen angle', screen.orientation.angle, 90);
   eq('vibrate', navigator.vibrate(20), true); navigator.vibrate([10, 20, 30]); navigator.vibrate(0);
   json('no controller', navigator.getGamepads(), [null, null, null, null]);
@@ -78,7 +78,8 @@
 
   /* ---- this engine can read the game and Babylon.js (compiled, not run) ---- */
   const list = (NVHost.readText('game/scripts.txt') || '').split('\n').filter(Boolean); eq('the game is in the assets', list.length > 5, true);
-  for (const f of [...list, 'vendor/babylon.es5.js', 'vendor/babylonjs.loaders.es5.js', 'vendor/babylonjs.materials.es5.js', 'host/selftest.js']) {
+  const areas = ['ui/dist/nvui.js', 'ui/host-babylon.js', 'engine/shim.js', 'host/game-boot.js', 'host/game-view.js', 'host/game-start.js'].filter(f => NVHost.readText(f) !== null);
+  for (const f of [...list, ...areas, 'vendor/babylon.es5.js', 'vendor/babylonjs.loaders.es5.js', 'vendor/babylonjs.materials.es5.js', 'host/selftest.js']) {
     const src = NVHost.readText(f), t = performance.now(); n++;
     try { new Function(src); if (src.length > 5e5) console.log('COMPILED ' + f + ' (' + (src.length / 1e6).toFixed(1) + ' M characters) in ' + Math.round(performance.now() - t) + ' ms'); } catch (e) { console.error('FAIL ' + f + ' does not compile: ' + e.message); }
   }

@@ -1,12 +1,7 @@
 // Draws the built-in self-test with Babylon Native in an X11 window and walks through what a phone does to the app: touches,
 // a controller, pause and resume, the surface taken away and given back, a new size. Same calls, same order and same
 // threads as jni.cpp and RenderThread.java. Usage: scene_test <assets folder> <folder for the pictures>   (under Xvfb)
-#include <X11/Xlib.h>
-#include <X11/Xutil.h>
-#undef None
-#undef Status
-#undef Bool
-#undef Success
+#include "window.h"
 
 #include "FakePlatform.h"
 #include "check.h"
@@ -19,69 +14,6 @@
 #include <unistd.h>
 
 using namespace std::chrono_literals;
-
-namespace
-{
-    Display* g_display;
-
-    Window OpenWindow(int width, int height)
-    {
-        const Window window = XCreateSimpleWindow(g_display, DefaultRootWindow(g_display), 0, 0, static_cast<unsigned>(width), static_cast<unsigned>(height), 0, 0, 0);
-        XMapWindow(g_display, window);
-        XSync(g_display, False);
-        return window;
-    }
-
-    struct Picture
-    {
-        int width{}, height{};
-        std::string rgb;
-        // How many pixels are close to a colour, within a rectangle
-        int Count(int r, int g, int b, int x0, int y0, int x1, int y1) const
-        {
-            int n = 0;
-            for (int y = std::max(0, y0); y < std::min(height, y1); ++y)
-            {
-                for (int x = std::max(0, x0); x < std::min(width, x1); ++x)
-                {
-                    const auto* p = reinterpret_cast<const unsigned char*>(rgb.data()) + 3 * (y * width + x);
-                    n += std::abs(p[0] - r) < 40 && std::abs(p[1] - g) < 40 && std::abs(p[2] - b) < 40;
-                }
-            }
-            return n;
-        }
-        int Lit() const
-        {
-            int n = 0;
-            for (size_t i = 0; i + 2 < rgb.size(); i += 3)
-            {
-                n += static_cast<unsigned char>(rgb[i]) > 90;
-            }
-            return n;
-        }
-    };
-
-    Picture Grab(Window window, const std::filesystem::path& file)
-    {
-        XWindowAttributes a{};
-        XGetWindowAttributes(g_display, window, &a);
-        XImage* image = XGetImage(g_display, window, 0, 0, static_cast<unsigned>(a.width), static_cast<unsigned>(a.height), AllPlanes, ZPixmap);
-        Picture out{a.width, a.height, {}};
-        for (int y = 0; y < a.height; ++y)
-        {
-            for (int x = 0; x < a.width; ++x)
-            {
-                const unsigned long p = XGetPixel(image, x, y);
-                out.rgb.push_back(static_cast<char>((p >> 16) & 0xff));
-                out.rgb.push_back(static_cast<char>((p >> 8) & 0xff));
-                out.rgb.push_back(static_cast<char>(p & 0xff));
-            }
-        }
-        XDestroyImage(image);
-        std::ofstream{file, std::ios::binary} << "P6 " << out.width << " " << out.height << " 255\n" << out.rgb;
-        return out;
-    }
-}
 
 int main(int argc, char** argv)
 {
@@ -185,9 +117,20 @@ int main(int argc, char** argv)
     CHECK(text.find("2 at once, 2 in all") != std::string::npos && text.find("Test pad") != std::string::npos && text.find("LT 0.75") != std::string::npos && text.find("10 / 20 / 30") != std::string::npos && text.find("start 1") != std::string::npos);
     CHECK(text.find("compiled") != std::string::npos);
 
+    // JavaScript that reads a canvas back waits for the render thread. The game saves on "pause" and may do such a thing then:
+    // waiting for it without drawing gets nowhere, drawing meanwhile lets it finish (see HostServices::WaitForJs).
+    platform.files["readback.js"] = "NVHost.on('text', () => { const c = new _native.Canvas(); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#ff8000'; x.fillRect(0, 0, 64, 64); localStorage.setItem('readback', [...x.getImageData(4, 4, 1, 1).data].join()); });";
+    host->RunScripts({"readback.js"});
+    run(200);
+    host->Emit(u"text", u"{}");
+    const bool stuck = !host->WaitForJs(400ms);
+    std::printf("  readback while nobody draws: %s\n", stuck ? "stuck, as expected" : "finished");
+    CHECK(host->WaitForJs(5s, [&] { view->RenderFrame(); }));
+    CHECK(host->GetStorage().Get(u"readback") == u"255,128,0,255");
+
     // Home button: pause, the surface goes, some time passes, it comes back with a new surface, then resume
     host->Emit(u"lifecycle", uR"({"state":"pause"})");
-    CHECK(host->WaitForJs(2s));
+    CHECK(host->WaitForJs(2s, [&] { view->RenderFrame(); }));
     host->GetStorage().Sync();
     CHECK(host->GetStorage().Get(u"selftest_paused").has_value());
     runtime->Suspend();

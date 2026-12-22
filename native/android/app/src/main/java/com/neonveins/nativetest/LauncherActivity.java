@@ -2,6 +2,8 @@ package com.neonveins.nativetest;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -42,16 +44,16 @@ public class LauncherActivity extends Activity {
 
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER);
-        String missing = asset("boot/missing.txt").trim();
-        String state = missing.isEmpty() ? "" : "\nWill not work yet, without: " + missing;
+        boolean game = !asset("boot/game.txt").isEmpty();
+        String state = game ? "\nExperimental" : "\nNot in this build";
         row.addView(card("SELF TEST", "Rendering, touch, controller,\nstorage, network", 0xff3dffa8, v -> launch("selftest")), size());
-        row.addView(normal = card("GAME · NORMAL", "Touch controls" + state, 0xff19f0ff, v -> { Host.setMode(this, "normal"); launch("game"); }), size());
-        row.addView(cardboard = card("GAME · CARDBOARD", "Split screen, head tracking" + state, 0xffff2bd6, v -> { Host.setMode(this, "cardboard"); launch("game"); }), size());
+        row.addView(normal = card("GAME · NORMAL", "Touch controls" + state, 0xff19f0ff, v -> { if (game) { Host.setMode(this, "normal"); launch("game"); } }), size());
+        row.addView(cardboard = card("GAME · CARDBOARD", "Not working yet: the picture is wrong" + state, 0xffff2bd6, v -> { if (game) { Host.setMode(this, "cardboard"); launch("game"); } }), size());
         root.addView(row);
 
-        log = text("SHARE THE LOG OF THE LAST RUN", 13, 0xffffd23d, true);
+        log = text("REPORT OF THE LAST RUN · SPEED, MEMORY, ERRORS", 13, 0xffffd23d, true);
         log.setPadding(dp(12), dp(18), dp(12), dp(8));
-        log.setOnClickListener(v -> Host.share(this, "neon-veins-native-log.txt", tail(LogStore.read(LogStore.current(this)))));
+        log.setOnClickListener(v -> report());
         root.addView(log);
         TextView licences = text("Open-source licences", 11, 0xff8a84b3, false);
         licences.setPadding(dp(12), dp(4), dp(12), dp(4));
@@ -84,7 +86,18 @@ public class LauncherActivity extends Activity {
 
     private void launch(String boot) { startActivity(new Intent(this, GameActivity.class).putExtra(GameActivity.EXTRA_BOOT, boot)); }
 
-    private static String tail(String s) { return s.length() > 100_000 ? s.substring(s.length() - 100_000) : s; } // Android refuses to pass on much more
+    /** What the log says about speed and memory, to read, copy or share. SHARE adds the whole log. */
+    private void report() {
+        String all = LogStore.read(LogStore.current(this)), report = LogStore.report(all);
+        AlertDialog d = new AlertDialog.Builder(this).setTitle("Report of the last run").setMessage(report.isEmpty() ? "Nothing measured yet." : tail(report, 40_000))
+                .setNeutralButton("Copy", (x, w) -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Neon Veins", tail(report, 100_000))))
+                .setPositiveButton("Share with the log", (x, w) -> Host.share(this, "neon-veins-native-report.txt", tail(report, 40_000) + "\n==== the whole log ====\n" + tail(all, 60_000)))
+                .setNegativeButton("Close", null).show();
+        TextView text = d.findViewById(android.R.id.message);
+        if (text != null) { text.setTextSize(11); text.setTypeface(Typeface.MONOSPACE); text.setTextIsSelectable(true); }
+    }
+
+    private static String tail(String s, int most) { return s.length() > most ? s.substring(s.length() - most) : s; } // Android refuses to pass on much more than 100,000 characters
 
     private String asset(String name) {
         try (InputStream in = getAssets().open(name)) {
