@@ -89,7 +89,7 @@ index 06db154..6f435f0 100644
          UpdateBgfxState();
  
 diff --git a/Polyfills/Canvas/Source/Canvas.cpp b/Polyfills/Canvas/Source/Canvas.cpp
-index d6898b2..8e8d96f 100644
+index d6898b2..c10ef67 100644
 --- a/Polyfills/Canvas/Source/Canvas.cpp
 +++ b/Polyfills/Canvas/Source/Canvas.cpp
 @@ -153,6 +153,12 @@ namespace Babylon::Polyfills::Internal
@@ -105,7 +105,35 @@ index d6898b2..8e8d96f 100644
          auto thisObj = info.This().ToObject();
          const auto contextPropertyName = Napi::Value::From(Env(), "_context");
  
-@@ -221,7 +227,8 @@ namespace Babylon::Polyfills::Internal
+@@ -209,6 +215,27 @@ namespace Babylon::Polyfills::Internal
+         }
+     }
+ 
++    void NativeCanvas::CountPendingTarget(Graphics::DeviceContext& context, uint64_t bytes)
++    {
++        if (s_pendingTargetGeneration != context.ViewIdGeneration())
++        {
++            s_pendingTargetGeneration = context.ViewIdGeneration();
++            s_pendingTargetBytes = 0;
++        }
++        s_pendingTargetBytes += bytes;
++    }
++
++    void NativeCanvas::LimitPendingTargets(Graphics::DeviceContext& context)
++    {
++        CountPendingTarget(context, 0);
++        if (s_pendingTargetBytes >= PENDING_TARGET_BYTES)
++        {
++            // False when the render thread cannot do it now; try again after as much again.
++            context.ForceMidFrameFlush();
++            s_pendingTargetBytes = 0;
++        }
++    }
++
+     bool NativeCanvas::UpdateRenderTarget()
+     {
+         bool needClear = m_clear;
+@@ -221,7 +248,8 @@ namespace Babylon::Polyfills::Internal
              std::memset(mem->data, 0, mem->size);
  
              std::array<bgfx::TextureHandle, FRAME_BUFFER_TEXTURE_COUNT> textures{
@@ -115,6 +143,51 @@ index d6898b2..8e8d96f 100644
                  bgfx::createTexture2D(m_width, m_height, false, 1, bgfx::TextureFormat::D24S8, BGFX_TEXTURE_RT)};
  
              // Only request mip generation for formats that support it; depth never does.
+@@ -250,6 +278,8 @@ namespace Babylon::Polyfills::Internal
+                 m_graphicsContext, handle, m_width, m_height, false, false, false,
+                 CanvasConstants::NO_DEPTH_STENCIL_ATTACHMENT, false);
+             m_dirty = false;
++            // Color, depth and the zeros that initialize the color.
++            CountPendingTarget(m_graphicsContext, uint64_t{3} * m_width * m_height * CanvasConstants::RGBA_BYTES_PER_PIXEL);
+ 
+             if (m_texture)
+             {
+@@ -384,6 +414,7 @@ namespace Babylon::Polyfills::Internal
+                 bgfx::destroy(color);
+                 throw std::runtime_error{"Cannot allocate Canvas straight-alpha framebuffer."};
+             }
++            CountPendingTarget(m_graphicsContext, uint64_t{m_width} * m_height * CanvasConstants::RGBA_BYTES_PER_PIXEL * (generateMipMaps ? 4 : 3) / 3);
+             converted.FrameBuffer = std::make_unique<Graphics::FrameBuffer>(
+                 m_graphicsContext, frameBuffer, m_width, m_height, false, false, false,
+                 CanvasConstants::NO_DEPTH_STENCIL_ATTACHMENT, false);
+diff --git a/Polyfills/Canvas/Source/Canvas.h b/Polyfills/Canvas/Source/Canvas.h
+index 5e72973..f86b53f 100644
+--- a/Polyfills/Canvas/Source/Canvas.h
++++ b/Polyfills/Canvas/Source/Canvas.h
+@@ -89,6 +89,12 @@ namespace Babylon::Polyfills::Internal
+ 
+         static inline std::map<std::string, std::vector<uint8_t>> fontsInfos;
+ 
++        // Render targets are created and destroyed at the end of a bgfx frame. A page that paints many canvases in one task (a
++        // game level: over a gigabyte) would hold all of them at once, so the frame is cut once this much has piled up.
++        // Call it with a frame scope held and before asking for the encoder.
++        static void LimitPendingTargets(Graphics::DeviceContext& context);
++        static void CountPendingTarget(Graphics::DeviceContext& context, uint64_t bytes);
++
+         bool UpdateRenderTarget();
+         bool HasFrameBuffer() const { return m_frameBuffer != nullptr; }
+         Babylon::Graphics::FrameBuffer& GetFrameBuffer() { return *m_frameBuffer; }
+@@ -135,6 +141,10 @@ namespace Babylon::Polyfills::Internal
+         void Dispose(const Napi::CallbackInfo& info);
+         void Dispose();
+ 
++        static constexpr uint64_t PENDING_TARGET_BYTES = 96ull * 1024 * 1024;
++        static inline uint64_t s_pendingTargetBytes{0};
++        static inline uint32_t s_pendingTargetGeneration{0};
++
+         Context* m_context{nullptr};
+ 
+         uint16_t m_width{1};
 diff --git a/Polyfills/Canvas/Source/Colors.h b/Polyfills/Canvas/Source/Colors.h
 index e269cdb..1a812aa 100644
 --- a/Polyfills/Canvas/Source/Colors.h
@@ -231,7 +304,7 @@ index e269cdb..1a812aa 100644
          std::transform(str.begin(), str.end(), str.begin(),
              [](unsigned char c) { return std::tolower(c); });
 diff --git a/Polyfills/Canvas/Source/Context.cpp b/Polyfills/Canvas/Source/Context.cpp
-index e597054..e75143d 100644
+index e597054..35a5f6f 100644
 --- a/Polyfills/Canvas/Source/Context.cpp
 +++ b/Polyfills/Canvas/Source/Context.cpp
 @@ -30,6 +30,9 @@
@@ -716,7 +789,16 @@ index e597054..e75143d 100644
      }
  
      void Context::Flush(const Napi::CallbackInfo& info)
-@@ -911,13 +1216,16 @@ namespace Babylon::Polyfills::Internal
+@@ -881,6 +1186,8 @@ namespace Babylon::Polyfills::Internal
+         // Hold our own scope through all encoder work.
+         auto scope = m_graphicsContext.AcquireFrameCompletionScope();
+ 
++        NativeCanvas::LimitPendingTargets(m_graphicsContext);
++
+         // Canvas filtering can consume an unbounded number of views. Check the budget before
+         // reading the encoder or allocating NanoVG vertex buffers.
+         m_graphicsContext.CheckViewBudget();
+@@ -911,13 +1218,16 @@ namespace Babylon::Polyfills::Internal
          {
              assert(buffer.isAvailable == true);
          }
@@ -736,7 +818,7 @@ index e597054..e75143d 100644
              this->m_canvas->m_frameBufferPool.Release(frameBuffer);
              frameBuffer->Unbind();
          };
-@@ -929,7 +1237,10 @@ namespace Babylon::Polyfills::Internal
+@@ -929,7 +1239,10 @@ namespace Babylon::Polyfills::Internal
              const auto transparent = m_graphicsContext.AcquireClearPaletteIndex({0.f, 0.f, 0.f, 0.f});
              return BGFX_SAMPLER_U_BORDER | BGFX_SAMPLER_V_BORDER | BGFX_SAMPLER_BORDER_COLOR(transparent);
          };
@@ -748,7 +830,26 @@ index e597054..e75143d 100644
          nvgEndFrame(*m_nvg);
          ReleaseImagesAfterFlush();
          ReleaseClipMasksAfterFlush();
-@@ -1330,6 +1641,26 @@ namespace Babylon::Polyfills::Internal
+@@ -1299,6 +1612,18 @@ namespace Babylon::Polyfills::Internal
+         }
+ 
+         Napi::Object imageObj = info[0].As<Napi::Object>();
++        // A DOM layer passes its own <canvas> and <img> objects, which keep the native one in `_native` or `_img`.
++        if (NativeCanvas::TryUnwrap(info.Env(), imageObj) == nullptr && NativeCanvasImage::TryUnwrap(info.Env(), imageObj) == nullptr)
++        {
++            for (const char* key : {"_native", "_img"})
++            {
++                if (const auto inner = imageObj.Get(key); inner.IsObject())
++                {
++                    imageObj = inner.As<Napi::Object>();
++                    break;
++                }
++            }
++        }
+         // Retain the source kind before coercion can change its prototype or properties.
+         // Canvas takes precedence over the structural ImageBitmap shape.
+         NativeCanvas* const srcCanvas = NativeCanvas::TryUnwrap(info.Env(), imageObj);
+@@ -1330,6 +1655,26 @@ namespace Babylon::Polyfills::Internal
                  return;
              }
  
@@ -775,7 +876,7 @@ index e597054..e75143d 100644
              // GPU readback of the source canvas (flush + RT blit + readTexture) so
              // NanoVG draws (fillRect/text/paths) are included.
              std::vector<uint8_t> rgba(static_cast<size_t>(width) * height * CanvasConstants::RGBA_CHANNEL_COUNT, 0);
-@@ -1582,7 +1913,57 @@ namespace Babylon::Polyfills::Internal
+@@ -1582,7 +1927,57 @@ namespace Babylon::Polyfills::Internal
              static_cast<float>(patternX), static_cast<float>(patternY), paintWidth, paintHeight};
      }
  
@@ -834,7 +935,7 @@ index e597054..e75143d 100644
      {
          NVGpaint imagePaint = nvgImagePattern(
              *m_nvg,
-@@ -1593,6 +1974,11 @@ namespace Babylon::Polyfills::Internal
+@@ -1593,6 +1988,11 @@ namespace Babylon::Polyfills::Internal
              0.f,
              imageIndex,
              1.f);
@@ -846,7 +947,7 @@ index e597054..e75143d 100644
  
          ScopedPath temporaryPath{*m_nvg};
          nvgRect(*m_nvg, rectangles.X, rectangles.Y, rectangles.Width, rectangles.Height);
-@@ -1749,8 +2135,7 @@ namespace Babylon::Polyfills::Internal
+@@ -1749,8 +2149,7 @@ namespace Babylon::Polyfills::Internal
  
      void Context::SetLineDash(const Napi::CallbackInfo& info)
      {
@@ -856,7 +957,7 @@ index e597054..e75143d 100644
          std::vector<double> parsed;
  
          if (info.Length() > 0)
-@@ -1779,17 +2164,12 @@ namespace Babylon::Polyfills::Internal
+@@ -1779,17 +2178,12 @@ namespace Babylon::Polyfills::Internal
              }
          }
  
@@ -878,7 +979,7 @@ index e597054..e75143d 100644
      }
  
      Napi::Value Context::GetLineDash(const Napi::CallbackInfo& info)
-@@ -1864,6 +2244,11 @@ namespace Babylon::Polyfills::Internal
+@@ -1864,6 +2258,11 @@ namespace Babylon::Polyfills::Internal
          return obj;
      }
  
@@ -890,7 +991,7 @@ index e597054..e75143d 100644
      void Context::SetTransform(const Napi::CallbackInfo& info)
      {
          const auto a = info[0].As<Napi::Number>().FloatValue();
-@@ -1947,6 +2332,7 @@ namespace Babylon::Polyfills::Internal
+@@ -1947,6 +2346,7 @@ namespace Babylon::Polyfills::Internal
          if (direction == "ltr" || direction == "rtl")
          {
              m_state.direction = direction;
@@ -898,7 +999,7 @@ index e597054..e75143d 100644
          }
      }
  
-@@ -1970,15 +2356,7 @@ namespace Babylon::Polyfills::Internal
+@@ -1970,15 +2370,7 @@ namespace Babylon::Polyfills::Internal
  
          nvgFontSize(*m_nvg, font->Size());
          EnsureFontsLoaded();
@@ -915,7 +1016,7 @@ index e597054..e75143d 100644
  
          m_state.font = std::move(*font);
      }
-@@ -2031,23 +2409,6 @@ namespace Babylon::Polyfills::Internal
+@@ -2031,23 +2423,6 @@ namespace Babylon::Polyfills::Internal
          nvgGlobalAlpha(*m_nvg, m_state.globalAlpha);
      }
  
@@ -939,7 +1040,7 @@ index e597054..e75143d 100644
      Napi::Value Context::GetShadowColor(const Napi::CallbackInfo& info)
      {
          return Napi::String::New(info.Env(), m_state.shadowColor);
-@@ -2059,7 +2420,7 @@ namespace Babylon::Polyfills::Internal
+@@ -2059,7 +2434,7 @@ namespace Babylon::Polyfills::Internal
          const auto color = value.As<Napi::String>().Utf8Value();
          try
          {
@@ -948,7 +1049,7 @@ index e597054..e75143d 100644
          }
          catch (const Napi::Error&)
          {
-@@ -2084,7 +2445,6 @@ namespace Babylon::Polyfills::Internal
+@@ -2084,7 +2459,6 @@ namespace Babylon::Polyfills::Internal
          }
  
          m_state.shadowBlur = blur;
@@ -956,7 +1057,7 @@ index e597054..e75143d 100644
      }
  
      Napi::Value Context::GetShadowOffsetX(const Napi::CallbackInfo& info)
-@@ -2101,7 +2461,6 @@ namespace Babylon::Polyfills::Internal
+@@ -2101,7 +2475,6 @@ namespace Babylon::Polyfills::Internal
          }
  
          m_state.shadowOffsetX = offset;
@@ -964,7 +1065,7 @@ index e597054..e75143d 100644
      }
  
      Napi::Value Context::GetShadowOffsetY(const Napi::CallbackInfo& info)
-@@ -2118,6 +2477,5 @@ namespace Babylon::Polyfills::Internal
+@@ -2118,6 +2491,5 @@ namespace Babylon::Polyfills::Internal
          }
  
          m_state.shadowOffsetY = offset;

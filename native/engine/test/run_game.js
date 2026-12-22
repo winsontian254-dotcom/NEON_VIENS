@@ -1,6 +1,7 @@
 /* Last script of a test run: lets the game that is already starting go on, waits for a level, takes a picture and prints counters.
    globalThis.NV_TEST: { hash, body, shot: 'name', frames: n rendered frames in the level before the picture, prep(L): optional, runs once in the level } */
 (() => {
+  { const o = NV.Level.start; NV.Level.start = (...x) => o(...x).catch(e => { console.log('[level] start failed: ' + e + '\n' + (e && e.stack)); throw e; }); }   // the game does not catch it, and this runtime does not report unhandled rejections
   const T = globalThis.NV_TEST, t0 = performance.now(), log = (...a) => console.log('[game] ' + a.join(' '));
   let level = null, seen = 0, done = false, js = [], last = 0, prev = 0;
   const count = () => { const e = NV.G.engine, c = e._drawCalls; if (!c) return 0; const n = c.current; c.fetchNewFrame(); return n; };

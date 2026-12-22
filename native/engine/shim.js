@@ -80,6 +80,7 @@
     e._nvCanvas = canvas || null;
     e.onEndFrameObservable.add(sweep);
     main = e;
+    try { keep(e); } catch (x) { console.warn('canvas keeper', x); }
     return e;
   }
   // `BABYLON.Engine.ALPHA_ADD`, `.Version` and the other statics keep working, and so does `instanceof BABYLON.Engine`.
@@ -97,8 +98,7 @@
   // ---- memory: a DynamicTexture keeps the canvas it was painted on. In a browser that canvas is ordinary memory; here it is a
   // GPU render target with a depth buffer, up to two converted copies and the blur buffers, five to ten times the texture
   // itself, and the city has eighty of them. The game paints a texture once and shows it for the whole level, so the canvas is
-  // given back a few frames after the last update() (the copy into the texture is queued with the frame's commands and must run
-  // first). Painting again later gets a new, empty canvas: every texture the game repaints is repainted in full.
+  // given back after update(), once the copy into the texture has been handed to the GPU. Painting again later gets a new, empty canvas: every texture the game repaints is repainted in full.
   const DT = B0.DynamicTexture.prototype, dtUpdate = DT.update, dtGet = DT.getContext, KEEP_FRAMES = 12, waiting = new Map();
   // A released context has no NanoVG state behind it any more: a late call through an old reference must not reach native code.
   const dead = new Proxy({}, { get: (o, k) => k === 'canvas' ? null : typeof k === 'symbol' || k === 'then' ? undefined : () => undefined, set: () => true });
@@ -111,7 +111,19 @@
     if (!this._context && this._texture && this._ownCanvas) { const s = this.getSize(), c = this._getEngine().createCanvas(s.width, s.height); c.width = s.width; c.height = s.height; this._canvas = c; this._context = c.getContext('2d'); }
     return dtGet.call(this);
   };
-  DT.update = function (...a) { if (!this._canvas) return; dtUpdate.apply(this, a); waiting.set(this, KEEP_FRAMES); };
+  DT.update = function (...a) {
+    if (!this._canvas) return;
+    dtUpdate.apply(this, a);
+    // Outside a frame (a level being built) commands run at once, so the canvas can go now: keeping all of the city's until the
+    // level shows needed over a gigabyte. Inside a frame the copy is still queued.
+    const q = this._getEngine()._commandBufferEncoder; if (q && !q._commandScopeOwner) { waiting.delete(this); release(this); } else waiting.set(this, KEEP_FRAMES);
+  };
+  // One canvas stays for good. Canvases share shaders and uniforms by name while any of them is alive; with none left, every new
+  // canvas would create them again, and a level's worth in a single frame runs out of uniform slots.
+  let keeper = null;
+  const keep = e => {
+    const c = keeper = e.createCanvas(4, 4), g = c.getContext('2d'); c.width = c.height = 4; g.fillRect(0, 0, 4, 4); g.shadowColor = '#fff'; g.shadowBlur = 8; g.fillRect(1, 1, 2, 2); g.flush(); c.getCanvasTexture(false, true, true);
+  };
   const sweep = () => { waiting.forEach((n, t) => { if (n > 0) waiting.set(t, n - 1); else { waiting.delete(t); release(t); } }); };
 
   const P = Native.prototype;

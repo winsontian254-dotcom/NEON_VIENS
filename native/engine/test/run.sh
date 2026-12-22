@@ -38,7 +38,7 @@ page() { local name="$1" last="$2"; export PLAYGROUND_NO_BOOTSTRAP=1; play "$nam
 case "$1" in
   game) cfg "$2" "$3" "$4"; page "$2" nv/run_game.js ;;
   preview) cfg preview "" ""; page preview nv/preview_test.js ;;
-  cycle) cfg "$2" "$3" "cycles: ${4:-6}"; page "$2" nv/cycle_test.js & while kill -0 $! 2>/dev/null; do sleep 4; p=$(pgrep -f "Playground app:///Scripts/nv/native_fonts.js app:///Scripts/nv/cfg_$2" | tail -1); [ -n "$p" ] && awk '/VmRSS/{printf "%d MB  ", $2 / 1024}' "/proc/$p/status" 2>/dev/null; done; echo; wait ;;
+  cycle) cfg "$2" "$3" "cycles: ${4:-6}, stay: ${STAY:-25}"; page "$2" nv/cycle_test.js & while kill -0 $! 2>/dev/null; do sleep 4; p=$(pgrep -f "Playground app:///Scripts/nv/native_fonts.js app:///Scripts/nv/cfg_$2" | tail -1); [ -n "$p" ] && awk '/VmRSS/{printf "%d MB  ", $2 / 1024}' "/proc/$p/status" 2>/dev/null; done; echo; wait ;;
   canvas) SIZE=600x400 play canvas nv/native_fonts.js nv/canvas_draw.js nv/canvas_native.js ;;
   dyntex) SIZE=720x540 play dyntex nv/native_fonts.js nv/dyntex_test.js ;;
   bench) play bench nv/canvas_bench.js ;;

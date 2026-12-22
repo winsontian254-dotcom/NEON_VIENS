@@ -1,5 +1,6 @@
 /* Starts the same level again and again (the dev hash loops) to find leaks and errors on a scene change: NV_TEST.cycles times. Watch the process' memory from outside. */
 (() => {
+  { const o = NV.Level.start; NV.Level.start = (...x) => o(...x).catch(e => { console.log('[level] start failed: ' + e + '\n' + (e && e.stack)); throw e; }); }   // the game does not catch it, and this runtime does not report unhandled rejections
   const T = globalThis.NV_TEST, log = (...a) => console.log('[cycle] ' + a.join(' ')); let k = 0, cur = null, f0 = 0, busy = false, t0 = performance.now();
   const iv = setInterval(() => {
     const L = NV.Level && NV.Level.active ? NV.Level.debug() : null; if (!L || !L.scene) return;
