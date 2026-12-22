@@ -1,3 +1,5 @@
+// Portions adapted from Chromium (Blink). Copyright The Chromium Authors.
+// BSD-style licences: LICENSE.chromium.txt in this folder; what was taken: THIRD_PARTY.md.
 // AudioParam timelines. The evaluation rules (which event is current, how the edges of an event fall between samples,
 // when a target counts as reached) follow Chromium's AudioParamHandler (BSD-3-Clause, see THIRD_PARTY.md), so that an
 // envelope has the same value on the same sample as in the browser.

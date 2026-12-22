@@ -1,3 +1,5 @@
+// Portions adapted from Chromium (Blink). Copyright The Chromium Authors and Google Inc.
+// BSD-style licences: LICENSE.chromium.txt in this folder; what was taken: THIRD_PARTY.md.
 // Node processing. Where the WebAudio specification leaves room, or where Chromium deviates from it, this follows
 // Chromium (Blink's handlers, BSD-3-Clause, see THIRD_PARTY.md), because that is what the game was tuned with.
 #include "Nodes.h"

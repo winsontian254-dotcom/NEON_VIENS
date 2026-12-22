@@ -1,3 +1,5 @@
+// Portions adapted from Chromium (Blink). Copyright The Chromium Authors and Google Inc.
+// BSD-style licences: LICENSE.chromium.txt in this folder; what was taken: THIRD_PARTY.md.
 #include "Convolver.h"
 
 #include <algorithm>
